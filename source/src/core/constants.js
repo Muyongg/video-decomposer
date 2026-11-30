@@ -28,7 +28,7 @@ export const SIZE_OPTIONS = [
 export const aspectOf = (key) => (SIZE_OPTIONS.find((x) => x.key === key) || SIZE_OPTIONS[0]).aspect
 
 export const VIEW_NAMES = {
-  sheet: '三视图',
+  sheet: '设定图',
   front: '正面全身',
   closeup: '正面特写',
   side: '侧面',

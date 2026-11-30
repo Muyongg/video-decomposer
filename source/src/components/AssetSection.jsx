@@ -227,9 +227,10 @@ export function CharacterViews({
 
   return (
     <Box>
-      <StepTitle num="3">人物三视图 · 一张图锁死长相穿搭</StepTitle>
+      <StepTitle num="3">人物设定图 · 一张图锁死长相穿搭</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
-        每个角色出一张 16:9 设定图：左边 1/3 是面部特写，右边 2/3 依次是正面、侧面、背面全身站姿，纯白背景、三个视角严格等比对齐。
+        每个角色出一张 16:9 横向四宫格：左上全身正面、右上全身正侧面、左下全身背面、右下紧致面部特写；
+        纯色中性中灰影棚背景（#808080），四个画面严格等比对齐。
         已经有定妆照的，把本地图库里的图直接拖到角色卡片上，或用下面的「上传本地图」按钮。
       </Typography>
 
@@ -295,7 +296,7 @@ export function CharacterViews({
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
               disabled={busy || !charId} onClick={() => onGenOne(charId)} sx={{ flex: 1, minWidth: 180 }}>
-              {busy && busyId === charId ? `正在生成 ${curName}…` : `${cur ? '重新生成' : '生成'} ${curName || '当前人物'}的三视图`}
+              {busy && busyId === charId ? `正在生成 ${curName}…` : `${cur ? '重新生成' : '生成'} ${curName || '当前人物'}的设定图`}
             </Button>
             <Button variant="outlined" disabled={busy || !remain.length} className="btn-lift"
               onClick={() => onGenAll(remain.map((x) => x.id))} sx={{ minWidth: 180 }}>
@@ -315,7 +316,7 @@ export function CharacterViews({
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5, p: 1.25, borderRadius: 2,
               bgcolor: '#f0f9ff', border: '1px solid #bae6fd' }}>
               <Typography sx={{ fontSize: 12, color: '#0369a1', flex: 1 }}>
-                {curName} 当前用的是你上传的本地图，AI 三视图仍保留在下面。
+                {curName} 当前用的是你上传的本地图，AI 设定图仍保留在下面。
               </Typography>
               <Button size="small" variant="outlined" sx={{ flex: 'none' }} onClick={() => onClearRef?.(charId)}>
                 改回 AI 图
@@ -338,7 +339,7 @@ export function CharacterViews({
           )}
 
           {cur?.images
-            ? <ImageCells images={cur.images} aspect="16/9" prefix={`人物三视图-${charId}-${curName}`} />
+            ? <ImageCells images={cur.images} aspect="16/9" prefix={`人物设定图-${charId}-${curName}`} />
             : (
               <Box className="empty-state" sx={{ py: 4 }}>
                 <ImageIcon className="floaty" sx={{ fontSize: 36, color: '#cbd5e1', mb: 1 }} />
@@ -350,11 +351,11 @@ export function CharacterViews({
         </>
       )}
 
-      {/* 三视图提示词全文 */}
+      {/* 设定图提示词全文 */}
       <Dialog open={promptOpen} onClose={() => setPromptOpen(false)} maxWidth="sm" fullWidth
         PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
         <DialogTitle sx={{ pb: 1 }}>
-          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{curName} · 三视图提示词</Typography>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{curName} · 设定图提示词</Typography>
           <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.3 }}>
             这段文字就是送给生图模型的原话，改生成效果先看这里
           </Typography>

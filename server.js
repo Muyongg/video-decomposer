@@ -476,20 +476,21 @@ app.get('/api/latest', wrap((req, res) => {
   res.json({ ok: true, result: readLatest(dir) })
 }))
 
-// ---------- 阶段三A：人物三视图（单张 16:9 设定图） ----------
-// 规范：左侧 1/3 面部特写 + 右侧 2/3 正面/侧面/背面全身，纯白背景、严格等比对齐
+// ---------- 阶段三A：人物设定图（单张 16:9 四宫格） ----------
+// 规范：横向 2×2 四宫格 = 正面全身 / 正侧面全身 / 背面全身 / 面部特写，纯色中性中灰背景(#808080)
 function charSheetPrompt(c) {
   const name = c.name || '未知角色'
   const desc = [c.appearance, c.clothing, c.personality].filter(Boolean).join('；') || '以视频画面为准'
   const fixed = `人物：${name}；外貌与穿搭：${desc}。全程保持同一张脸、同一套服装、同一发型。`
   const prompt = [
-    '16:9横版构图，角色设定图（character sheet）。',
-    '左侧1/3区域为超大高清面部特写，右侧2/3区域整齐排布同一角色的三张全身三视图，',
-    '从左到右依次为正面（Front）、侧面（Profile）、背面（Back）三个维度的全身站姿视图，',
-    '三个视图等高对齐、间距均匀。背景为纯白色背景，干净无阴影、无文字、无水印。',
+    '16:9横版角色设定图（character sheet），严格按横向2×2四宫格排版：四格等大、间距均匀、边距一致，格与格之间互不重叠。',
+    '画面1（左上）：全身正面直立视角，正对镜头，双臂自然垂放，双脚并拢站立；',
+    '画面2（右上）：全身正侧面视角，身体旋转90度侧对镜头，面部侧轮廓清晰，站姿与画面1等高；',
+    '画面3（左下）：全身背面视角，背对镜头，可见后脑、背部与服装背面，站姿与画面1等高；',
+    '画面4（右下）：面部紧致特写肖像，头肩构图，五官细节清晰，中性表情，正视镜头。',
+    '背景为纯色中性中灰影棚背景（#808080），均匀柔光，背景纯净无渐变、无投影杂物、无道具、无文字、无水印。',
     `角色设定：${name}；外貌与穿搭：${desc}。`,
-    '视觉对齐：所有角度的比例必须严格一致，确保角色身高、五官位置、服装褶皱在不同视角下完美契合，',
-    '同一张脸、同一发型、同一套服装，表情中性。',
+    '视觉对齐：四个画面为同一角色，身高比例严格一致，五官位置、发型、服装褶皱在不同视角下完全契合，表情中性。',
     '超高清，超写实，8K，CG建模渲染，细节锐利，均匀柔光。',
   ].join('')
   return { fixed, prompt }
@@ -504,7 +505,7 @@ app.post('/api/gen_prompts', wrap(async (req, res) => {
   const { fixed, prompt } = charSheetPrompt(c)
   res.json({
     ok: true, fixed_desc: fixed, prompts: { sheet: prompt },
-    lock_strategy: '固定描述串逐字复用 + 同一张图内三视图对齐 + 重生成时以已有设定图作参考',
+    lock_strategy: '固定描述串逐字复用 + 同一张图内四宫格视角对齐 + 重生成时以已有设定图作参考',
   })
 }))
 
@@ -528,7 +529,7 @@ app.post('/api/gen_views', wrap(async (req, res) => {
     reference = `data:image/png;base64,${fs.readFileSync(prevFile).toString('base64')}`
   }
 
-  // 三视图固定 16:9 横版（左 1/3 特写 + 右 2/3 三视角），尺寸自动逐档回退
+  // 设定图固定 16:9 横版（横向 2×2 四宫格：正面/正侧面/背面全身 + 面部特写），尺寸自动逐档回退
   const buf = await genImage(cfg, { prompt, reference, ratio: '16:9' })
   fs.writeFileSync(prevFile, buf)
 
@@ -540,7 +541,7 @@ app.post('/api/gen_views', wrap(async (req, res) => {
   const entry = { ...c, locked: true, fixed_desc: fixed, prompt, views }
   if (idx >= 0) next[idx] = entry; else next.push(entry)
   fs.writeFileSync(stored, JSON.stringify(next, null, 2), 'utf8')
-  recordUsage(dir, { type: 'image', model: cfg.imageModel, count: 1, cost: +IMAGE_PRICE_PER.toFixed(4), label: `人物三视图（${c.name || '角色'}）` })
+  recordUsage(dir, { type: 'image', model: cfg.imageModel, count: 1, cost: +IMAGE_PRICE_PER.toFixed(4), label: `人物设定图（${c.name || '角色'}）` })
   res.json({ ok: true, name: c.name || '未知角色', fixed_desc: fixed, prompt, views })
 }))
 

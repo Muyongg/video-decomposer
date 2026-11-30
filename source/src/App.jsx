@@ -32,7 +32,7 @@ import {
   VIDEO_RATIOS, VIDEO_RESOLUTIONS, aspectOf,
 } from './core/constants.js'
 
-const STEPS = ['上传并拆解', '拆解结果', '人物三视图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
+const STEPS = ['上传并拆解', '拆解结果', '人物设定图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
 
 // 全局只维护一套配置，所有步骤共用
 const INITIAL_CFG = {
@@ -80,24 +80,42 @@ const demoImg = (label, color, w = 640, h = 360) => {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
-// 演示用三视图设定图：16:9，左 1/3 特写 + 右 2/3 正/侧/背
+// 演示用设定图：16:9 横向四宫格（正面 / 正侧面 / 背面 全身 + 面部特写），中灰影棚背景 #808080
 const demoSheet = (name, color) => {
-  const body = (x, label, back) => `
-    <ellipse cx="${x}" cy="150" rx="34" ry="42" fill="${color}" opacity="${back ? '.5' : '.85'}"/>
-    <path d="M${x - 42} 200 L${x - 30} 400 L${x + 30} 400 L${x + 42} 200 Z" fill="${color}" opacity="${back ? '.35' : '.62'}"/>
-    <rect x="${x - 30}" y="400" width="22" height="85" fill="${color}" opacity=".5"/>
-    <rect x="${x + 8}" y="400" width="22" height="85" fill="${color}" opacity=".5"/>
-    <text x="${x}" y="525" font-size="17" fill="#64748b" text-anchor="middle" font-family="sans-serif">${label}</text>`
+  const CW = 456
+  const CH = 246
+  const at = (col, row) => ({ x: 16 + col * (CW + 16), y: 16 + row * (CH + 16) })
+  const full = (x, y, label, mode) => {
+    const cx = x + CW / 2
+    const side = mode === 'side'
+    const back = mode === 'back'
+    return `
+      <ellipse cx="${cx}" cy="${y + 62}" rx="${side ? 25 : 31}" ry="31" fill="${color}" opacity="${back ? '.45' : '.9'}"/>
+      <path d="M${cx - 33} ${y + 96} L${cx - 23} ${y + 176} L${cx + 23} ${y + 176} L${cx + 33} ${y + 96} Z" fill="${color}" opacity="${back ? '.32' : '.6'}"/>
+      <rect x="${cx - 23}" y="${y + 176}" width="17" height="34" fill="${color}" opacity=".45"/>
+      <rect x="${cx + 6}" y="${y + 176}" width="17" height="34" fill="${color}" opacity=".45"/>
+      <text x="${cx}" y="${y + 232}" font-size="13" fill="#e5e7eb" text-anchor="middle" font-family="sans-serif">${label}</text>`
+  }
+  const face = (x, y) => {
+    const cx = x + CW / 2
+    return `
+      <circle cx="${cx}" cy="${y + 104}" r="70" fill="${color}" opacity=".85"/>
+      <ellipse cx="${cx}" cy="${y + 196}" rx="58" ry="26" fill="${color}" opacity=".55"/>
+      <circle cx="${cx - 24}" cy="${y + 96}" r="6" fill="#0f172a" opacity=".45"/>
+      <circle cx="${cx + 24}" cy="${y + 96}" r="6" fill="#0f172a" opacity=".45"/>
+      <text x="${cx}" y="${y + 232}" font-size="13" fill="#e5e7eb" text-anchor="middle" font-family="sans-serif">面部特写</text>`
+  }
+  const p1 = at(0, 0)
+  const p2 = at(1, 0)
+  const p3 = at(0, 1)
+  const p4 = at(1, 1)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540">
-    <rect width="960" height="540" fill="#ffffff"/>
-    <rect x="18" y="18" width="292" height="504" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-    <circle cx="164" cy="250" r="92" fill="${color}" opacity=".8"/>
-    <ellipse cx="164" cy="300" rx="46" ry="16" fill="${color}" opacity=".5"/>
-    <text x="164" y="470" font-size="17" fill="#64748b" text-anchor="middle" font-family="sans-serif">面部特写</text>
-    ${body(410, '正面 Front', false)}
-    ${body(620, '侧面 Profile', false)}
-    ${body(830, '背面 Back', true)}
-    <text x="330" y="40" font-size="18" fill="#0f172a" font-family="sans-serif" font-weight="bold">${name} · 三视图设定</text>
+    <rect width="960" height="540" fill="#808080"/>
+    ${full(p1.x, p1.y, '正面 Front', 'front')}
+    ${full(p2.x, p2.y, '正侧面 Profile', 'side')}
+    ${full(p3.x, p3.y, '背面 Back', 'back')}
+    ${face(p4.x, p4.y)}
+    <text x="16" y="536" font-size="11" fill="#d1d5db" font-family="sans-serif">${name} · 四宫格设定图（演示占位）</text>
   </svg>`
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
@@ -193,7 +211,7 @@ const DEMO = {
 const BUSY_LABEL = {
   idle: '',
   decompose: '正在抽帧并调用 AI 拆解，通常需要十几秒…',
-  char: '正在生成人物三视图（16:9 设定图：左侧特写 + 右侧正侧背）…',
+  char: '正在生成人物设定图（16:9 横向四宫格：正面 / 正侧面 / 背面 全身 + 面部特写）…',
   scenes: '正在生成场景参考图…',
   props: '正在生成道具参考图…',
   all: '一键全流程运行中，正在按顺序处理…',
@@ -426,7 +444,7 @@ export default function App() {
       const restored = viewsFromStored(cs)
       if (Object.keys(restored).length) {
         setCharViews(restored)
-        setCharState({ msg: `上次已生成 ${Object.keys(restored).length} 个角色的三视图，可直接查看或重新生成`, kind: 'ok' })
+        setCharState({ msg: `上次已生成 ${Object.keys(restored).length} 个角色的设定图，可直接查看或重新生成`, kind: 'ok' })
         markDone(2)
       }
     }).catch(() => {})
@@ -454,12 +472,12 @@ export default function App() {
       demoViews[c.char_id] = {
         name: c.name,
         fixedDesc: `人物：${c.name}；外貌与穿搭：${c.appearance}；${c.clothing}。全程保持同一张脸、同一套服装、同一发型。`,
-        prompt: `16:9横版构图，角色设定图（character sheet）。左侧1/3区域为超大高清面部特写，右侧2/3区域整齐排布同一角色的三张全身三视图……（演示数据，实际提示词会带上「${c.name}」的外貌与穿搭描述）`,
+        prompt: `16:9横版角色设定图（character sheet），严格按横向2×2四宫格排版：画面1（左上）全身正面直立、画面2（右上）全身正侧面、画面3（左下）全身背面、画面4（右下）面部紧致特写；纯色中性中灰影棚背景（#808080）……（演示数据，实际提示词会带上「${c.name}」的外貌与穿搭描述）`,
         images: { sheet: demoSheet(c.name, palette[c.char_id] || palette.C01) },
       }
     })
     setCharViews(demoViews)
-    setCharState({ msg: '演示数据：3 个角色的三视图已生成', kind: 'ok' })
+    setCharState({ msg: '演示数据：3 个角色的设定图已生成', kind: 'ok' })
     setSceneState({ msg: '演示数据：场景参考图完成（3 张，16:9）', kind: 'ok', prompts: null, images: DEMO.images.scenes, ratio: '16:9' })
     setPropState({ msg: '演示数据：道具参考图完成（3 张，1:1）', kind: 'ok', prompts: null, images: DEMO.images.props, ratio: '1:1' })
     // 演示分镜提示词：按分镜表逐镜拼出一份可直接看的成品
@@ -503,7 +521,7 @@ export default function App() {
     const chars = cs.characters || []
     setCharacters(chars)
     if (chars.length) setCharId(chars[0].char_id)
-    // 新的拆解结果对应新的剧本，旧的三视图不再沿用
+    // 新的拆解结果对应新的剧本，旧的设定图不再沿用
     setCharViews({})
     setCharState({ msg: '', kind: '' })
     markDone(0); markDone(1)
@@ -546,11 +564,11 @@ export default function App() {
   const handleCharViews = async (id = charId) => {
     if (!cfg.apiKey.trim()) { openConfig('这里还没填，粘贴你的 API Key 才能用'); notify('请先填入 API Key', 'error'); return }
     if (!id) { notify('请先完成拆解，选出人物', 'error'); return }
-    setStage('char'); setCharState({ msg: `正在生成 ${charNameOf(id)} 的三视图…`, kind: '' })
+    setStage('char'); setCharState({ msg: `正在生成 ${charNameOf(id)} 的设定图…`, kind: '' })
     try {
       await doCharViews(id)
-      setCharState({ msg: `${charNameOf(id)} 三视图完成（1 张 16:9 设定图）`, kind: 'ok' })
-      notify(`${charNameOf(id)} 的三视图已生成`)
+      setCharState({ msg: `${charNameOf(id)} 设定图完成（1 张 16:9 设定图）`, kind: 'ok' })
+      notify(`${charNameOf(id)} 的设定图已生成`)
     } catch (e) {
       setCharState({ msg: `生成失败：${e.message}`, kind: 'err' })
     } finally { setCharBusyId(''); clearStage(); refreshUsage() }
@@ -572,10 +590,10 @@ export default function App() {
       }
       const okCount = todo.length - failed.length
       setCharState({
-        msg: failed.length ? `${okCount} 个完成，${failed.length} 个失败：${failed.join('、')}` : `${okCount} 个角色的三视图全部生成完成`,
+        msg: failed.length ? `${okCount} 个完成，${failed.length} 个失败：${failed.join('、')}` : `${okCount} 个角色的设定图全部生成完成`,
         kind: failed.length ? 'err' : 'ok',
       })
-      notify(failed.length ? `${okCount} 个完成，${failed.length} 个失败` : '全部角色的三视图已生成', failed.length ? 'warning' : 'success')
+      notify(failed.length ? `${okCount} 个完成，${failed.length} 个失败` : '全部角色的设定图已生成', failed.length ? 'warning' : 'success')
     } finally { setCharBusyId(''); clearStage(); refreshUsage() }
   }
 
@@ -923,7 +941,7 @@ export default function App() {
       : !cfg.apiKey.trim()
         ? '先在「剧本模型」里填好 API Key'
         : ''
-  const runAllTip = runAllBlocked || '自动完成：拆解视频 → 人物三视图 → 场景参考图 → 道具参考图（按生成数量消耗生图额度）'
+  const runAllTip = runAllBlocked || '自动完成：拆解视频 → 人物设定图 → 场景参考图 → 道具参考图（按生成数量消耗生图额度）'
 
   // 一键全流程：拆解 → 人物 → 场景 → 道具
   const handleRunAll = async () => {
@@ -938,7 +956,7 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 300))
 
       if (chars.length) {
-        pushLog(`② 生成人物三视图（共 ${chars.length} 个角色）…`)
+        pushLog(`② 生成人物设定图（共 ${chars.length} 个角色）…`)
         setActive(2)
         for (let i = 0; i < chars.length; i++) {
           const c = chars[i]
@@ -946,10 +964,10 @@ export default function App() {
           setCharState({ msg: `正在生成 ${i + 1}/${chars.length}：${c.name}…`, kind: '' })
           pushLog(`   · ${i + 1}/${chars.length} ${c.name} 出图中…`)
           await doCharViews(c.char_id)
-          pushLog(`  ✓ ${c.name} 三视图完成`)
+          pushLog(`  ✓ ${c.name} 设定图完成`)
         }
-        setCharState({ msg: `${chars.length} 个角色的三视图全部完成`, kind: 'ok' })
-        pushLog(`✓ 人物三视图完成（${chars.length} 个角色）`)
+        setCharState({ msg: `${chars.length} 个角色的设定图全部完成`, kind: 'ok' })
+        pushLog(`✓ 人物设定图完成（${chars.length} 个角色）`)
         await new Promise((r) => setTimeout(r, 300))
       }
 
@@ -1035,7 +1053,7 @@ export default function App() {
           <>
             <LocalGallery images={localRefs} busy={galBusy}
               onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-              hint="拖一张定妆照到下面某个角色卡片上，就用它替代 AI 三视图（原图保留，可随时切回）" />
+              hint="拖一张定妆照到下面某个角色卡片上，就用它替代 AI 设定图（原图保留，可随时切回）" />
             <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
               onGenOne={handleCharViews} onGenAll={handleGenAllChars}
               busy={busy} busyId={charBusyId} state={charState} generated={charViews}
@@ -1310,7 +1328,7 @@ export default function App() {
           </Box>
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图模型</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物三视图、场景、道具，以及第 7 步的视频</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及第 7 步的视频</Typography>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -1384,7 +1402,7 @@ export default function App() {
           </Typography>
           <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 2.4, fontSize: 12.5, color: '#334155', lineHeight: 1.95 }}>
             <li>拆解 <b>{selected || '已选的视频'}</b>，得到剧本与人物、场景、道具清单</li>
-            <li>给每个角色各出一张 16:9 三视图</li>
+            <li>给每个角色各出一张 16:9 设定图</li>
             <li>生成全部场景参考图（{assetRatio.scenes}）</li>
             <li>生成全部道具参考图（{assetRatio.props}）</li>
             <li>逐镜生成分镜提示词（视频生成留给你手动决定，避免一次跑太多）</li>
