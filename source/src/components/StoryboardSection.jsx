@@ -23,7 +23,10 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
   const mine = busy && Number(busyId) === seg
   const empty = !String(item.prompt || '').trim()
   const len = String(item.prompt || '').trim().length
-  const short = rule === 'seedance25' && len > 0 && len < 200
+  const lines = String(item.prompt || '').split('\n').filter((l) => l.trim()).length
+  const badLine = rule === 'seedance25' && len > 0 && lines < 5
+  const short = rule === 'seedance25' && len > 0 && len < 280
+  const tip = lines === 0 ? '' : badLine ? `（只写了 ${lines}/5 段）` : short ? '（偏短）' : ''
   return (
     <Box
       className="fade-up"
@@ -38,8 +41,8 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
         <Box className="seg-badge">第 {seg} 镜</Box>
         {item.time_range && <Chip size="small" variant="outlined" label={item.time_range} sx={{ height: 22, fontSize: 11.5 }} />}
         {len > 0 && (
-          <Typography sx={{ fontSize: 11.5, flex: 'none', color: short ? '#b45309' : 'text.secondary' }}>
-            {len} 字{short ? '（偏短）' : ''}
+          <Typography sx={{ fontSize: 11.5, flex: 'none', color: badLine || short ? '#b45309' : 'text.secondary' }}>
+            {len} 字{tip}
           </Typography>
         )}
         {item.shot && (
@@ -76,11 +79,11 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
       )}
 
       <TextField
-        multiline minRows={2} maxRows={8} fullWidth size="small"
+        multiline minRows={3} maxRows={16} fullWidth size="small"
         value={item.prompt}
         onChange={(e) => onChange(seg, { prompt: e.target.value })}
         placeholder={empty ? '这一镜还没有提示词，点右上角刷新单独生成，或点上方的「生成全部提示词」' : ''}
-        sx={{ '& textarea': { fontSize: 13, lineHeight: 1.75 } }}
+        sx={{ '& textarea': { fontSize: 13, lineHeight: 1.85, whiteSpace: 'pre-wrap' } }}
       />
     </Box>
   )
@@ -97,10 +100,10 @@ export default function StoryboardSection({
     <Box>
       <StepTitle num="6">分镜提示词</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
-        把第 1 步拆出的分镜表，逐镜改写成能直接喂给视频模型的中文提示词。
+        把第 1 步拆出的分镜表，逐镜改写成能直接执行的文字分镜脚本。
         {rule === 'seedance25'
-          ? '当前「2.5 精修」档按 Seedance 2.5 规范写：每镜 220～380 字，写到全身动作链、环境动态、光照落在皮肤上、前景中景背景空气四层画面。出片更稳，但更费 token。'
-          : '当前「标准」档每镜 60～120 字，速度快、省 token，适合先看整体节奏。'}
+          ? '当前「文字分镜脚本」档每镜固定五段：景别/机位/镜头、主体/动作、场景/光影、风格/画质、配音/音效，合计 280～450 字；台词逐字照搬不改。'
+          : '当前「标准」档每镜 60～120 字的一段连续描述，速度快、省 token，适合先看整体节奏。'}
         生成后可以逐条改，改完记得保存。
       </Typography>
 
@@ -124,13 +127,13 @@ export default function StoryboardSection({
                   },
                 }}>
                 <ToggleButton value="basic">标准</ToggleButton>
-                <ToggleButton value="seedance25">2.5 精修</ToggleButton>
+                <ToggleButton value="seedance25">分镜脚本</ToggleButton>
               </ToggleButtonGroup>
             </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 220 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 150 }}>
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>画面风格</Typography>
               <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
-                sx={{ fontSize: 12.5, flex: 1, maxWidth: 320, bgcolor: '#fff' }}>
+                sx={{ fontSize: 12.5, flex: 1, maxWidth: 280, bgcolor: '#fff' }}>
                 {STYLES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{s}</MenuItem>)}
               </Select>
             </Box>

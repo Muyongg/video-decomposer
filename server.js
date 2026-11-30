@@ -650,7 +650,7 @@ app.get('/api/usage', wrap((req, res) => {
 // ---------- 阶段五：分镜表 → 视频生成提示词 ----------
 const SB_PROMPTS = 'storyboard_prompts.json'
 
-// 分镜提示词档位：basic 轻量（60～120 字）｜seedance25 按 skills/video 下的规范精修（220～380 字）
+// 分镜提示词档位：basic 轻量（60～120 字一段）｜seedance25 文字分镜脚本（五字段，280～450 字）
 const SB_RULES = ['basic', 'seedance25']
 const SB_VIDEO_RULE_FILE = path.join(SKILLS_DIR, 'video', 'storyboard-seedance25.md')
 
@@ -714,15 +714,26 @@ ${rows}`
     return `${brief}
 
 【逐镜写作规范 · 必须逐条执行】
-${doc || '（规范文件缺失，按此写：每条 220～380 字的一段连续中文，含主体动作、全身动作细节、环境动态、光照与材质、镜头运动）'}
+${doc || '（规范文件缺失，按此写：五字段分别是景别/机位/镜头、主体/动作、场景/光影、风格/画质、配音/音效，合计 280～450 字，台词逐字照搬）'}
 
 【本片统一画面风格】
 ${style}
 
-【输出格式】
-只返回 JSON 数组，不要代码块，不要任何解释文字：
-[{"seg_no":1,"duration":5,"prompt":"..."}]
-数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。每条 prompt 是 220～380 字的一段连续中文，六条必写内容全部覆盖。`
+【输出格式 · 必须严格遵守】
+只返回 JSON 数组，不要代码块，不要任何解释文字。每一镜是一个对象，五个字段**分开返回**，不要自己拼换行：
+
+[{"seg_no":1,"duration":6,"frame":"景别／机位角度／运镜与起止","action":"主体与动作","scene":"场景与光影","style":"风格与画质","audio":"配音与音效"}]
+
+字段说明：
+- frame：景别／机位角度／运镜，三段用全角「／」隔开，只写一个主运镜。
+- action：谁在做什么，精确到肢体与表情，含全身动力学链四层与服装发型。
+- scene：光照落在皮肤上的分布 + 环境动态三到四项 + 前景中景背景空气四层。
+- style：全片统一风格词 + 反 CG 三锁 + 画幅，逐镜同一组文字。
+- audio：台词原文（有则逐字照搬，标角色名）→ 环境音 → 动作音；无台词写「无台词」。
+- 所有字段都是纯文本，不得含换行符；不得出现「镜号」「时长」等额外字段。
+- 五字段合计 280～450 字，六条必写内容全部覆盖。
+
+数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。`
   }
 
   return `${brief}
@@ -740,6 +751,23 @@ ${style}
 数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。`
 }
 
+// 把五字段拼成固定格式的文字分镜脚本（首行无短横，其余四行带「- 」）
+const SB_FIELDS = [
+  ['景别/机位/镜头', 'frame', false],
+  ['主体/动作', 'action', true],
+  ['场景/光影', 'scene', true],
+  ['风格/画质', 'style', true],
+  ['配音/音效', 'audio', true],
+]
+
+function composeStoryboardPrompt(hit) {
+  const hasField = SB_FIELDS.some(([, k]) => String(hit?.[k] ?? '').trim())
+  if (!hasField) return String(hit?.prompt || '').trim()
+  return SB_FIELDS
+    .map(([label, key, dash]) => `${dash ? '- ' : ''}${label}：${String(hit[key] ?? '').trim().replace(/\s*\n+\s*/g, ' ') || '无'}`)
+    .join('\n')
+}
+
 function mergeStoryboardPrompts(segs, arr) {
   return segs.map((s, i) => {
     const hit = arr.find((x) => Number(x?.seg_no) === Number(s.seg_no)) || arr[i] || {}
@@ -751,7 +779,7 @@ function mergeStoryboardPrompts(segs, arr) {
       plot: s.plot || '',
       dialogue: s.dialogue || '',
       duration: Math.max(4, Math.min(15, Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 5)),
-      prompt: String(hit.prompt || '').trim(),
+      prompt: composeStoryboardPrompt(hit),
     }
   })
 }
