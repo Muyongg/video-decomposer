@@ -1,0 +1,211 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 始终保留滚动条槽位：内容高度一变（展开明细、切换步骤、上传文件）就出现/消失滚动条，
+   会把居中的内容整体左右推移几像素，看起来像「页面跳了一下」。overflow-y: scroll 让槽位恒定。 */
+html { overflow-y: scroll; scrollbar-gutter: stable; }
+html, body, #root { min-height: 100%; }
+body {
+  margin: 0;
+  color: #1f2937;
+  background: #f4f6fa;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.app-shell { background: linear-gradient(180deg, #f7f9fc 0%, #f1f4f9 100%); }
+
+.app-header {
+  background: #fff;
+  border-bottom: 1px solid #e8edf3;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .04);
+}
+.app-footer {
+  background: #fff;
+  border-top: 1px solid #e8edf3;
+  box-shadow: 0 -1px 3px rgba(16, 24, 40, .04);
+}
+
+.step-tabs {
+  background: linear-gradient(90deg, #eff6ff 0%, #f7faff 100%);
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.step-tabs .MuiTab-root { gap: 6px; }
+
+.panel {
+  background: #fff;
+  border: 1px solid #e6ebf2;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(16, 24, 40, .04);
+}
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 14px;
+}
+.panel-num {
+  min-width: 26px; height: 26px; padding: 0 7px;
+  border-radius: 8px;
+  display: inline-grid; place-items: center;
+  background: #2563eb; color: #fff;
+  font-size: 13px; font-weight: 600;
+  flex: none;
+}
+
+.field-label { font-size: 12px; color: #6b7280; margin-bottom: 5px; display: block; }
+.hint-text { font-size: 12px; color: #8a95a5; }
+
+.result-surface {
+  background: #fbfcfe;
+  border: 1px solid #e6ebf2;
+  border-radius: 10px;
+}
+
+.script-pre, .json-pre { margin: 0; }
+.script-pre { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.8; color: #243044; }
+.json-pre { white-space: pre-wrap; font-size: 12px; line-height: 1.7; color: #334155; }
+
+.tab-pill {
+  padding: 6px 13px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+  background: #f1f4f9;
+  color: #475569;
+  transition: background .16s, color .16s;
+  white-space: nowrap;
+}
+.tab-pill:hover { background: #e6edf7; }
+.tab-pill.active { background: #2563eb; color: #fff; }
+
+.empty-state {
+  text-align: center;
+  padding: 48px 20px;
+  color: #94a3b8;
+}
+
+/* 已上传视频列表行：点行选中，右侧删除 */
+.video-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px 7px 11px;
+  border: 1px solid #e6ebf2;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+}
+.video-row:hover {
+  border-color: #bfd4f5;
+  background: #f8fbff;
+}
+.video-row.is-active {
+  border-color: #2563eb;
+  background: #f2f7ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, .08);
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.fade-in { animation: fadeUp .28s ease both; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.form-spinner { width: 15px; height: 15px; border-radius: 50%; border: 2px solid #dbeafe; border-top-color: #2563eb; animation: spin .8s linear infinite; }
+
+/* ---------- 动效 ---------- */
+
+/* 步骤内容切换：整块淡入上浮（面板随步骤 key 重挂载时触发） */
+.step-enter { animation: stepIn .32s cubic-bezier(.22,.61,.36,1) both; }
+@keyframes stepIn {
+  from { opacity: 0; transform: translateY(10px) scale(.995); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* 通用弹入 */
+@keyframes popIn { 0% { opacity: 0; transform: scale(.92); } 70% { transform: scale(1.012); } 100% { opacity: 1; transform: scale(1); } }
+.pop-in { animation: popIn .3s cubic-bezier(.34,1.4,.64,1) both; }
+
+/* 大图预览：轻微放大淡入 */
+@keyframes zoomIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: scale(1); } }
+.zoom-in { animation: zoomIn .26s cubic-bezier(.22,.61,.36,1) both; }
+
+/* 图片卡：逐个错峰淡入 + 悬停浮起 */
+.img-card {
+  animation: fadeUp .34s ease backwards;
+  transition: transform .24s cubic-bezier(.22,.61,.36,1), box-shadow .24s ease, border-color .2s ease;
+}
+.img-card:hover { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(16,24,40,.10); }
+.img-card img { transition: transform .5s cubic-bezier(.22,.61,.36,1); }
+.img-card:hover img { transform: scale(1.045); }
+
+/* 角色卡 */
+.role-card { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease, background-color .2s ease; }
+.role-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(16,24,40,.08); }
+.role-card:active { transform: translateY(0) scale(.995); }
+
+/* 生成中的小圆点：呼吸脉冲 */
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,.55); }
+  70% { box-shadow: 0 0 0 6px rgba(245,158,11,0); }
+}
+.dot-working { animation: pulseDot 1.3s ease-out infinite; }
+
+/* 按钮：轻微上浮 */
+.btn-lift { transition: transform .16s ease, box-shadow .16s ease, filter .16s ease; }
+.btn-lift:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(37,99,235,.18); }
+.btn-lift:active { transform: translateY(0) scale(.985); }
+
+/* 流程日志：逐行滑入 */
+@keyframes slideIn { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+.log-line { animation: slideIn .3s ease both; }
+
+/* 忙碌提示条：柔和的呼吸光 */
+@keyframes breathe { 0%, 100% { background-color: #eff6ff; } 50% { background-color: #e3eeff; } }
+.busy-strip { animation: breathe 2.4s ease-in-out infinite; }
+
+/* 进度条微光扫过 */
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+.meter {
+  background: linear-gradient(90deg, #dbeafe 0%, #93c5fd 50%, #dbeafe 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.8s linear infinite;
+}
+
+/* 数字变化：弹一下 */
+@keyframes numPop { 0% { transform: scale(1); } 45% { transform: scale(1.06); } 100% { transform: scale(1); } }
+.num-pop { animation: numPop .45s cubic-bezier(.34,1.4,.64,1); }
+
+/* 上传区图标：空闲时轻轻漂浮 */
+@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.floaty { animation: floaty 3.2s ease-in-out infinite; }
+
+/* 上传拖拽区：悬停轻抬 */
+.dropzone { transition: transform .2s ease, border-color .2s ease, background-color .2s ease, box-shadow .2s ease; }
+.dropzone:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(16,24,40,.07); }
+.dropzone:active { transform: translateY(0) scale(.996); }
+
+/* 步骤序号：完成打勾时弹入 */
+.tab-badge { transition: background-color .24s ease, color .24s ease, transform .24s ease; }
+.MuiTab-root.Mui-selected .tab-badge { transform: scale(1.1); }
+
+/* 尊重系统「减少动态效果」设置 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+}

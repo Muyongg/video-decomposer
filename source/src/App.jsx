@@ -1,0 +1,994 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react'
+import {
+  Box, Container, Typography, Tabs, Tab, Button, Snackbar, Alert,
+  LinearProgress, Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
+  FormControlLabel, Checkbox,
+} from '@mui/material'
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import CheckCircleIcon from '@mui/icons-material/CheckCircle'
+import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
+import SettingsIcon from '@mui/icons-material/Settings'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
+import UploadSection from './components/UploadSection.jsx'
+import DecomposeSection from './components/DecomposeSection.jsx'
+import ResultSection from './components/ResultSection.jsx'
+import { CharacterViews, AssetBlock } from './components/AssetSection.jsx'
+import {
+  listVideos, listCharacters, decompose, getResultText, getUsage,
+  genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
+} from './core/api.js'
+import { DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL } from './core/constants.js'
+
+const STEPS = ['上传并拆解', '拆解结果', '人物三视图', '场景参考图', '道具参考图']
+
+// 全局只维护一套配置，所有步骤共用
+const INITIAL_CFG = {
+  baseUrl: DOUBAO_BASE_URL,
+  model: DOUBAO_MODEL,
+  apiKey: '',
+  imageModel: IMAGE_MODEL,
+  imageBaseUrl: '', // 留空 = 跟剧本用同一个地址
+  imageApiKey: '', // 留空 = 跟剧本用同一个 Key
+  sysPrompt: '',
+  frameCount: '8',
+  skill: 'none',
+}
+
+// 读取本机记住的地址与模型（Key 单独存）
+const readSavedCfg = () => {
+  try { return JSON.parse(storedCfg.get() || '{}') || {} } catch { return {} }
+}
+
+const resolveImg = (p) => {
+  if (!p) return ''
+  if (/^https?:\/\//.test(p) || p.startsWith('data:')) return p
+  if (p.startsWith('characters/')) return imageUrl(p)
+  return assetImageUrl(p)
+}
+
+// 服务端存的 characters.json（含 views）还原成页面用的结构
+const viewsFromStored = (list) => {
+  const out = {}
+  ;(list || []).forEach((c, i) => {
+    if (!c?.views || !Object.keys(c.views).length) return
+    const images = {}
+    Object.entries(c.views).forEach(([v, p]) => { images[v] = resolveImg(p) })
+    out[c.char_id || String(i)] = { name: c.name, fixedDesc: c.fixed_desc || '', prompt: c.prompt || '', images }
+  })
+  return out
+}
+
+// 演示用假数据：本地生成占位图，不依赖网络
+const demoImg = (label, color, w = 640, h = 360) => {
+  const fs1 = Math.max(18, Math.round(w / 26))
+  const fs2 = Math.max(12, Math.round(w / 52))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${color}"/><text x="${w / 2}" y="${h / 2 - 6}" font-size="${fs1}" fill="#fff" text-anchor="middle" font-family="sans-serif" font-weight="bold">${label}</text><text x="${w / 2}" y="${h / 2 + 24}" font-size="${fs2}" fill="rgba(255,255,255,.7)" text-anchor="middle" font-family="sans-serif">参考图 · 演示</text></svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+// 演示用三视图设定图：16:9，左 1/3 特写 + 右 2/3 正/侧/背
+const demoSheet = (name, color) => {
+  const body = (x, label, back) => `
+    <ellipse cx="${x}" cy="150" rx="34" ry="42" fill="${color}" opacity="${back ? '.5' : '.85'}"/>
+    <path d="M${x - 42} 200 L${x - 30} 400 L${x + 30} 400 L${x + 42} 200 Z" fill="${color}" opacity="${back ? '.35' : '.62'}"/>
+    <rect x="${x - 30}" y="400" width="22" height="85" fill="${color}" opacity=".5"/>
+    <rect x="${x + 8}" y="400" width="22" height="85" fill="${color}" opacity=".5"/>
+    <text x="${x}" y="525" font-size="17" fill="#64748b" text-anchor="middle" font-family="sans-serif">${label}</text>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540">
+    <rect width="960" height="540" fill="#ffffff"/>
+    <rect x="18" y="18" width="292" height="504" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+    <circle cx="164" cy="250" r="92" fill="${color}" opacity=".8"/>
+    <ellipse cx="164" cy="300" rx="46" ry="16" fill="${color}" opacity=".5"/>
+    <text x="164" y="470" font-size="17" fill="#64748b" text-anchor="middle" font-family="sans-serif">面部特写</text>
+    ${body(410, '正面 Front', false)}
+    ${body(620, '侧面 Profile', false)}
+    ${body(830, '背面 Back', true)}
+    <text x="330" y="40" font-size="18" fill="#0f172a" font-family="sans-serif" font-weight="bold">${name} · 三视图设定</text>
+  </svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+const DEMO = {
+  // 演示剧本：按「编剧大师 · 进阶规范」写，可直接对照 skills/screenwriter-pro.md
+  skill: { id: 'screenwriter-pro', name: '编剧大师 · 进阶规范', version: '1.0' },
+  text_report: `【场景1：码头仓库外 / 夜 / 暴雨，探照灯扫过集装箱 / 约6秒】
+
+雨水顺着集装箱的铁皮往下淌。一辆黑色轿车停在货车旁，车灯没关。
+
+林锋下车。老周从阴影里走出来，手里攥着一台对讲机。
+
+林锋：货在哪？
+
+老周：三号仓。
+
+林锋：几个人。
+
+老周没有回答。他把对讲机塞进林锋手里，转身走回阴影里。
+
+【场景2：三号仓库 / 夜 / 货箱迷宫，应急灯不停闪 / 约8秒】
+
+林锋撬开卷帘门，侧身进去。货箱之间有几个人，背对着他，手里都有枪。
+
+他贴着箱子往前挪。脚边有个铁桶，他抬脚踢倒。
+
+铁桶滚出去，声音在仓库里拖得很长。
+
+几个人同时回头。林锋已经扑到最近那个人身上，夺枪，肘击，人倒下去。
+
+刘总（画外）：既然来了，就别想走。
+
+【场景3：仓库天台 / 夜 / 地面积水，护栏外全是雨 / 约8秒】
+
+林锋把刘总逼到护栏边。雨水打在两个人脸上。
+
+林锋：我女儿在哪？
+
+刘总笑了一下，掏出手机拨号。
+
+林锋一肘砸在他手腕上。手机飞出去，翻过护栏，掉进雨里。
+
+远处有警笛。探照灯的光柱扫上天台。林锋退后一步，手垂了下来。
+
+【场景4：码头 / 黎明 / 雨停了，天边发白 / 约6秒】
+
+警车停在货车旁边。女儿从后座下来，跑向林锋。
+
+林锋脸上带着伤。他蹲下去，把女儿抱住。
+
+镜头缓缓拉远。朝阳从集装箱上方升起来。`,
+  result: {
+    text_report: '（见完整文字剧本）',
+    plot_full: '退役特工林锋的女儿被军火商刘总绑架。他孤身闯入雨夜码头仓库，在限时内救出女儿，并与刘总在天台展开最终对决。',
+    dialogue_full: '林锋：货在哪？\n老周：三号仓。\n林锋：几个人。\n刘总（画外）：既然来了，就别想走。\n林锋：我女儿在哪？',
+    storyboard: [
+      { seg_no: 1, time_range: '00:00-00:06', plot: '雨夜码头，林锋抵达，与老周接洽', shot: '远景转中景', dialogue: '货在哪？' },
+      { seg_no: 2, time_range: '00:06-00:14', plot: '潜入仓库，近身格斗夺枪', shot: '跟拍+近景', dialogue: '（无）' },
+      { seg_no: 3, time_range: '00:14-00:22', plot: '天台对决，逼问女儿下落', shot: '特写转俯拍', dialogue: '我女儿在哪？' },
+      { seg_no: 4, time_range: '00:22-00:28', plot: '黎明重逢，父女相拥', shot: '航拍拉远', dialogue: '（无）' },
+    ],
+    characters: [
+      { char_id: 'C01', name: '林锋', appearance: '四十岁上下，短发，左眉有疤，眼神锐利', clothing: '黑色夹克、深色牛仔裤、战术靴', personality: '沉默寡言，身手卓绝，为家人而战' },
+      { char_id: 'C02', name: '刘总', appearance: '五十岁，西装革履，戴金丝眼镜', clothing: '深灰三件套西装', personality: '冷酷理性，控制欲强' },
+      { char_id: 'C03', name: '女儿', appearance: '二十出头，长发，清秀', clothing: '米色风衣', personality: '坚强，勇敢' },
+    ],
+    scenes: [
+      { scene_id: 'S01', description: '雨夜码头仓库区，集装箱堆叠', environment: '外景，夜晚，暴雨，探照灯' },
+      { scene_id: 'S02', description: '三号仓库内部，货箱迷宫', environment: '内景，昏暗，应急灯闪烁' },
+      { scene_id: 'S03', description: '仓库天台，护栏与积水', environment: '外景，夜晚，强风' },
+    ],
+    props: [
+      { prop_id: 'P01', name: '对讲机', description: '老周手中的黑色对讲机，关键线索' },
+      { prop_id: 'P02', name: '手机', description: '刘总用来威胁的手机，被击落天台' },
+      { prop_id: 'P03', name: '铁桶', description: '林锋用来引开注意力的道具' },
+    ],
+  },
+  images: {
+    scenes: {
+      S01: demoImg('雨夜码头', '#2d4a63'),
+      S02: demoImg('仓库内部', '#3a3f4a'),
+      S03: demoImg('天台', '#4a5568'),
+    },
+    props: {
+      P01: demoImg('对讲机', '#7c5c3a', 400, 400),
+      P02: demoImg('手机', '#4b5563', 400, 400),
+      P03: demoImg('铁桶', '#6b7280', 400, 400),
+    },
+  },
+}
+
+const BUSY_LABEL = {
+  idle: '',
+  decompose: '正在抽帧并调用 AI 拆解，通常需要十几秒…',
+  char: '正在生成人物三视图（16:9 设定图：左侧特写 + 右侧正侧背）…',
+  scenes: '正在生成场景参考图…',
+  props: '正在生成道具参考图…',
+  all: '一键全流程运行中，正在按顺序处理…',
+}
+
+const emptyAsset = () => ({ msg: '', kind: '', prompts: null, images: null })
+
+// 金额滚动：从旧值平滑过渡到新值，避免数字硬跳
+function useCountUp(target, dur = 620) {
+  const to = Number(target) || 0
+  const [val, setVal] = useState(to)
+  const from = useRef(to)
+  useEffect(() => {
+    const start = performance.now()
+    const a = from.current
+    let raf
+    const tick = (t) => {
+      const p = Math.min(1, (t - start) / dur)
+      const e = 1 - Math.pow(1 - p, 3)
+      setVal(a + (to - a) * e)
+      if (p < 1) raf = requestAnimationFrame(tick)
+      else from.current = to
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [to, dur])
+  return val
+}
+
+export default function App() {
+  const [active, setActive] = useState(0)
+  const [done, setDone] = useState({})
+  const [videos, setVideos] = useState([])
+  const [selected, setSelected] = useState('')
+  const [cfg, setCfg] = useState(() => {
+    const saved = readSavedCfg()
+    return {
+      ...INITIAL_CFG,
+      baseUrl: saved.baseUrl || INITIAL_CFG.baseUrl,
+      model: saved.model || INITIAL_CFG.model,
+      imageModel: saved.imageModel || INITIAL_CFG.imageModel,
+      imageBaseUrl: saved.imageBaseUrl || '',
+      apiKey: storedKey.get(),
+      imageApiKey: storedImgKey.get(),
+    }
+  })
+  const [rememberKey, setRememberKey] = useState(() => !!storedKey.get() || !!storedCfg.get())
+  const [imgSeparate, setImgSeparate] = useState(() => !!storedImgKey.get() || !!readSavedCfg().imageBaseUrl)
+  const [showConfig, setShowConfig] = useState('') // '' 关闭 / 'text' 剧本模型 / 'image' 出图模型
+  const [keyError, setKeyError] = useState('')
+  const [imgError, setImgError] = useState('')
+
+  const [busy, setBusy] = useState(false)
+  const [busyKind, setBusyKind] = useState('idle')
+  const [msg, setMsg] = useState('')
+  const [kind, setKind] = useState('')
+  const [result, setResult] = useState(null)
+  const [resultText, setResultText] = useState('')
+  const [resultFile, setResultFile] = useState('')
+  const [resultMeta, setResultMeta] = useState('')
+  const [tab, setTab] = useState('text')
+  const [characters, setCharacters] = useState([])
+  const [charId, setCharId] = useState('')
+
+  const [charState, setCharState] = useState({ msg: '', kind: '' })
+  const [charViews, setCharViews] = useState({})   // { [charId]: { name, fixedDesc, images } }
+  const [charBusyId, setCharBusyId] = useState('')
+  const [sceneState, setSceneState] = useState(emptyAsset())
+  const [propState, setPropState] = useState(emptyAsset())
+  const [assetRatio, setAssetRatio] = useState({ scenes: '16:9', props: '1:1' })
+  const [confirmRunAll, setConfirmRunAll] = useState(false)
+  const [toast, setToast] = useState({ text: '', severity: 'success' })
+  const [flowLog, setFlowLog] = useState([])
+  const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
+  const [showUsage, setShowUsage] = useState(false)
+  const costShown = useCountUp(usage.total)
+
+  const refreshUsage = useCallback(() => {
+    getUsage().then(setUsage).catch(() => {})
+  }, [])
+  const notify = useCallback((text, severity = 'success') => setToast({ text, severity }), [])
+  const openConfig = (hint = '', panel = 'text') => {
+    if (panel === 'image') setImgError('')
+    else setKeyError(hint)
+    setShowConfig(panel)
+  }
+  const closeConfig = () => { setShowConfig(''); setKeyError(''); setImgError('') }
+
+  // 剧本模型弹框：完成
+  const saveTextConfig = () => {
+    const k = cfg.apiKey.trim()
+    if (!k) {
+      setKeyError('这里还没填，粘贴你的 API Key 才能用')
+      notify('还没填 API Key，填好才能用', 'error')
+      return
+    }
+    if (k.length < 16) {
+      setKeyError('看起来不完整，Key 一般比较长，请检查有没有复制少')
+      notify('API Key 看起来不完整，请检查', 'error')
+      return
+    }
+    setKeyError('')
+    if (rememberKey) {
+      storedKey.set(k)
+      storedCfg.set(JSON.stringify({
+        baseUrl: cfg.baseUrl.trim(),
+        model: cfg.model.trim(),
+        imageModel: cfg.imageModel.trim(),
+        imageBaseUrl: imgSeparate ? cfg.imageBaseUrl.trim() : '',
+      }))
+    } else {
+      storedKey.clear()
+    }
+    closeConfig()
+    notify(rememberKey ? '剧本模型已保存，下次打开自动填好' : '剧本模型这次可用，关掉网页就不保留')
+  }
+
+  // 出图模型弹框：完成
+  const saveImageConfig = () => {
+    if (!cfg.imageModel.trim()) {
+      setImgError('还没填图片模型名')
+      notify('请填图片模型名', 'error')
+      return
+    }
+    const ib = cfg.imageBaseUrl.trim()
+    const ik = cfg.imageApiKey.trim()
+    if (imgSeparate && ib && !ik) {
+      setImgError('换了地址却留空 Key，会拿剧本那个 Key 去试，多半认证不过')
+      notify('出图换了平台，但没填 Key', 'error')
+      return
+    }
+    setImgError('')
+    if (rememberKey) {
+      if (imgSeparate && ik) storedImgKey.set(ik)
+      else storedImgKey.clear()
+      storedCfg.set(JSON.stringify({
+        baseUrl: cfg.baseUrl.trim(),
+        model: cfg.model.trim(),
+        imageModel: cfg.imageModel.trim(),
+        imageBaseUrl: imgSeparate ? ib : '',
+      }))
+    } else {
+      storedImgKey.clear()
+    }
+    closeConfig()
+    notify(imgSeparate ? '出图模型已保存（用独立平台）' : '出图模型已保存（共用剧本的地址和 Key）')
+  }
+
+  // 两个弹框共用的「记住本机」区块
+  const renderRememberBox = () => (
+    <Box sx={{ bgcolor: rememberKey ? '#fffbeb' : '#f8fafc', border: '1px solid',
+      borderColor: rememberKey ? '#fde68a' : '#e6ebf2', borderRadius: 2, p: 1.5 }}>
+      <FormControlLabel
+        control={<Checkbox size="small" checked={rememberKey}
+          onChange={(e) => setRememberKey(e.target.checked)} />}
+        label={<Typography sx={{ fontSize: 13, fontWeight: 600 }}>记住本机（下次打开自动填入）</Typography>}
+        sx={{ ml: 0 }}
+      />
+      <Typography sx={{ fontSize: 12, color: rememberKey ? '#92400e' : '#64748b', mt: 0.5, lineHeight: 1.7 }}>
+        {rememberKey
+          ? '已经勾选了：地址、模型和 Key 都会被这台电脑记住，下次打开网页自动填好，不用再输一遍。⚠️ 用这台电脑的其他人打开这个网页，也能看到你的 Key —— 所以只建议在自己的电脑上勾。'
+          : '没勾选：这些只在这一页有效，网页一关就没了，下次打开要重新填。'}
+      </Typography>
+      {rememberKey && (storedKey.get() || storedImgKey.get() || storedCfg.get()) && (
+        <Button size="small" color="error" sx={{ mt: 1 }} onClick={() => {
+          storedKey.clear(); storedImgKey.clear(); storedCfg.clear()
+          setRememberKey(false); setImgSeparate(false)
+          setCfg((c) => ({
+            ...INITIAL_CFG, frameCount: c.frameCount, skill: c.skill, sysPrompt: c.sysPrompt,
+          }))
+          notify('已清除本机记住的配置')
+        }}>清掉记住的配置</Button>
+      )}
+    </Box>
+  )
+  const markDone = (step) => setDone((s) => ({ ...s, [step]: true }))
+  // 手动翻步骤时回到顶部：合并后第 1 步很长，不滚回顶部会停在半页
+  const changeStep = (i) => {
+    const next = Math.max(0, Math.min(STEPS.length - 1, i))
+    setActive(next)
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { window.scrollTo(0, 0) }
+  }
+  const setStage = (kind) => { setBusy(true); setBusyKind(kind) }
+  const clearStage = () => { setBusy(false); setBusyKind('idle') }
+  const pushLog = (text) => setFlowLog((l) => [...l, { text, at: new Date().toLocaleTimeString('zh-CN') }])
+
+  const apiPayload = () => ({
+    base_url: cfg.baseUrl.trim(),
+    api_key: cfg.apiKey.trim(),
+    image_model: cfg.imageModel.trim(),
+    image_base_url: cfg.imageBaseUrl.trim(),
+    image_api_key: cfg.imageApiKey.trim(),
+  })
+
+  useEffect(() => {
+    listVideos().then((d) => {
+      const vs = d.videos || []
+      setVideos(vs)
+      if (vs.length) setSelected(vs[0].name)
+    }).catch(() => {})
+    listCharacters().then((d) => {
+      const cs = d.characters || []
+      setCharacters(cs)
+      if (cs.length) { setCharId(cs[0].char_id); markDone(0); markDone(1) }
+      const restored = viewsFromStored(cs)
+      if (Object.keys(restored).length) {
+        setCharViews(restored)
+        setCharState({ msg: `上次已生成 ${Object.keys(restored).length} 个角色的三视图，可直接查看或重新生成`, kind: 'ok' })
+        markDone(2)
+      }
+    }).catch(() => {})
+    refreshUsage()
+  }, [refreshUsage])
+
+  const handleUploaded = (name) => {
+    setSelected(name)
+    notify('上传完成，接着点下面的「一键完整复刻」就能拆解')
+  }
+
+  // 载入演示数据，查看各步骤样式
+  const loadDemo = () => {
+    setCfg((c) => ({ ...c, skill: DEMO.skill.id }))
+    setResult(DEMO.result)
+    setResultText(DEMO.text_report)
+    setResultFile('演示剧本.txt')
+    setResultMeta(`8 帧 · 演示剧本.txt · ${DEMO.skill.name} v${DEMO.skill.version}`)
+    setTab('text')
+    setCharacters(DEMO.result.characters)
+    setCharId('C01')
+    const palette = { C01: '#3b6fd4', C02: '#7c5c3a', C03: '#9c5a7a' }
+    const demoViews = {}
+    DEMO.result.characters.forEach((c) => {
+      demoViews[c.char_id] = {
+        name: c.name,
+        fixedDesc: `人物：${c.name}；外貌与穿搭：${c.appearance}；${c.clothing}。全程保持同一张脸、同一套服装、同一发型。`,
+        prompt: `16:9横版构图，角色设定图（character sheet）。左侧1/3区域为超大高清面部特写，右侧2/3区域整齐排布同一角色的三张全身三视图……（演示数据，实际提示词会带上「${c.name}」的外貌与穿搭描述）`,
+        images: { sheet: demoSheet(c.name, palette[c.char_id] || palette.C01) },
+      }
+    })
+    setCharViews(demoViews)
+    setCharState({ msg: '演示数据：3 个角色的三视图已生成', kind: 'ok' })
+    setSceneState({ msg: '演示数据：场景参考图完成（3 张，16:9）', kind: 'ok', prompts: null, images: DEMO.images.scenes, ratio: '16:9' })
+    setPropState({ msg: '演示数据：道具参考图完成（3 张，1:1）', kind: 'ok', prompts: null, images: DEMO.images.props, ratio: '1:1' })
+    setDone({ 0: true, 1: true, 2: true, 3: true, 4: true })
+    setActive(1)
+    notify('已载入演示数据（剧本按「进阶规范」排版，可在第一步切换规范对比）')
+  }
+
+  // 拆解（全流程会复用它）
+  const doDecompose = async () => {
+    if (!selected) throw new Error('请先上传并选择视频')
+    if (!cfg.apiKey.trim()) throw new Error('请先在顶部配置里填入 API Key')
+    const payload = {
+      video: selected,
+      base_url: cfg.baseUrl.trim(),
+      model: cfg.model.trim(),
+      api_key: cfg.apiKey.trim(),
+      frame_count: cfg.frameCount,
+      skill: cfg.skill || 'none',
+    }
+    if (cfg.sysPrompt.trim()) payload.system_prompt = cfg.sysPrompt.trim()
+    const data = await decompose(payload)
+    const cs = await listCharacters().catch(() => ({ characters: [] }))
+    setResult(data.result)
+    setResultText(data.text_report || '')
+    setResultFile(data.text_file || '')
+    setResultMeta(`${data.frames} 帧 · ${data.text_file}${data.skill ? ` · ${data.skill.name} v${data.skill.version}` : ''}`)
+    setTab('text')
+    const chars = cs.characters || []
+    setCharacters(chars)
+    if (chars.length) setCharId(chars[0].char_id)
+    // 新的拆解结果对应新的剧本，旧的三视图不再沿用
+    setCharViews({})
+    setCharState({ msg: '', kind: '' })
+    markDone(0); markDone(1)
+    return { data, chars }
+  }
+
+  const handleDecompose = async () => {
+    setMsg(''); setStage('decompose')
+    try {
+      const { data } = await doDecompose()
+      setMsg(`拆解完成：抽取 ${data.frames} 帧，结果已保存在本会话。`)
+      setKind('ok')
+      setActive(1)
+      notify('拆解完成，结果已生成')
+    } catch (e) {
+      setMsg(`拆解失败：${e.message}`); setKind('err')
+      notify(`拆解失败：${e.message}`, 'error')
+    } finally { clearStage(); refreshUsage() }
+  }
+
+  // 参考图生成：提示词自动生成，不用单独点
+  const doCharViews = async (id = charId) => {
+    if (!id) throw new Error('请先完成拆解并选择人物')
+    setCharBusyId(id)
+    const p = await genPrompts({ ...apiPayload(), char_id: id }) // 自动先生成提示词
+    const data = await genViews({ ...apiPayload(), char_id: id })
+    const imgs = {}
+    Object.entries(data.views || {}).forEach(([v, url]) => { imgs[v] = resolveImg(url) })
+    setCharViews((m) => ({ ...m, [id]: { name: data.name, fixedDesc: data.fixed_desc, prompt: p.prompts?.sheet || data.prompt || '', images: imgs } }))
+    markDone(2)
+    setCharBusyId('')
+    return data
+  }
+
+  const charNameOf = (id) => {
+    const i = characters.findIndex((c, k) => (c.char_id || String(k)) === id)
+    return characters[i]?.name || id
+  }
+
+  const handleCharViews = async (id = charId) => {
+    if (!cfg.apiKey.trim()) { openConfig('这里还没填，粘贴你的 API Key 才能用'); notify('请先填入 API Key', 'error'); return }
+    if (!id) { notify('请先完成拆解，选出人物', 'error'); return }
+    setStage('char'); setCharState({ msg: `正在生成 ${charNameOf(id)} 的三视图…`, kind: '' })
+    try {
+      await doCharViews(id)
+      setCharState({ msg: `${charNameOf(id)} 三视图完成（1 张 16:9 设定图）`, kind: 'ok' })
+      notify(`${charNameOf(id)} 的三视图已生成`)
+    } catch (e) {
+      setCharState({ msg: `生成失败：${e.message}`, kind: 'err' })
+    } finally { setCharBusyId(''); clearStage(); refreshUsage() }
+  }
+
+  // 一次把剩下的人物全部出图
+  const handleGenAllChars = async (ids = []) => {
+    const todo = ids.length ? ids : characters.map((c, i) => c.char_id || String(i))
+    if (!cfg.apiKey.trim()) { openConfig('这里还没填，粘贴你的 API Key 才能用'); notify('请先填入 API Key', 'error'); return }
+    if (!todo.length) { notify('剧本里没有识别到人物', 'warning'); return }
+    setStage('char')
+    const failed = []
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        const id = todo[i]
+        setCharId(id)
+        setCharState({ msg: `正在生成 ${i + 1}/${todo.length}：${charNameOf(id)}…`, kind: '' })
+        try { await doCharViews(id) } catch (e) { failed.push(`${charNameOf(id)}（${e.message}）`) }
+      }
+      const okCount = todo.length - failed.length
+      setCharState({
+        msg: failed.length ? `${okCount} 个完成，${failed.length} 个失败：${failed.join('、')}` : `${okCount} 个角色的三视图全部生成完成`,
+        kind: failed.length ? 'err' : 'ok',
+      })
+      notify(failed.length ? `${okCount} 个完成，${failed.length} 个失败` : '全部角色的三视图已生成', failed.length ? 'warning' : 'success')
+    } finally { setCharBusyId(''); clearStage(); refreshUsage() }
+  }
+
+  const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1') => {
+    const label = kind === 'scenes' ? '场景' : '道具'
+    const promptsApi = kind === 'scenes' ? genScenesPrompts : genPropsPrompts
+    const genApi = kind === 'scenes' ? genScenes : genProps
+    const setState = kind === 'scenes' ? setSceneState : setPropState
+    const payload = { ...apiPayload(), size: ratio }
+    await promptsApi(payload) // 自动先生成提示词
+    const data = await genApi(payload)
+    const imgs = {}
+    Object.entries(data[kind] || {}).forEach(([id, p]) => { imgs[id] = resolveImg(p) })
+    setState({ msg: `${label}参考图完成：${Object.keys(imgs).length} 张（${ratio}，提示词已自动生成）`, kind: 'ok', prompts: null, images: imgs, ratio })
+    markDone(kind === 'scenes' ? 3 : 4)
+    return Object.keys(imgs).length
+  }
+
+  const makeAssetHandler = (kind) => async (ratio) => {
+    if (!cfg.apiKey.trim()) {
+      (kind === 'scenes' ? setSceneState : setPropState)((s) => ({ ...s, msg: '请先在顶部配置里填入 API Key', kind: 'err' }))
+      return
+    }
+    setStage(kind)
+    try {
+      const n = await doAsset(kind, ratio)
+      notify(`${kind === 'scenes' ? '场景' : '道具'}参考图已生成 ${n} 张`)
+    } catch (e) {
+      (kind === 'scenes' ? setSceneState : setPropState)((s) => ({ ...s, msg: `失败：${e.message}`, kind: 'err' }))
+    } finally { clearStage(); refreshUsage() }
+  }
+  const handleScenes = makeAssetHandler('scenes')
+  const handleProps = makeAssetHandler('props')
+
+  // 一键全流程按钮：先说明为什么不能点，能点时说清会发生什么
+  const runAllBlocked = busy
+    ? '正在执行，等这一轮跑完'
+    : !selected
+      ? '先在第一步上传视频'
+      : !cfg.apiKey.trim()
+        ? '先在「剧本模型」里填好 API Key'
+        : ''
+  const runAllTip = runAllBlocked || '自动完成：拆解视频 → 人物三视图 → 场景参考图 → 道具参考图（按生成数量消耗生图额度）'
+
+  // 一键全流程：拆解 → 人物 → 场景 → 道具
+  const handleRunAll = async () => {
+    if (!selected) { notify('请先上传视频', 'error'); return }
+    if (!cfg.apiKey.trim()) { openConfig('这里还没填，粘贴你的 API Key 才能用'); notify('请先填入 API Key', 'error'); return }
+    setStage('all'); setFlowLog([])
+    try {
+      pushLog('① 开始拆解视频…')
+      const { chars } = await doDecompose()
+      pushLog(`✓ 拆解完成，识别 ${chars.length} 个人物`)
+      setActive(1)
+      await new Promise((r) => setTimeout(r, 300))
+
+      if (chars.length) {
+        pushLog(`② 生成人物三视图（共 ${chars.length} 个角色）…`)
+        setActive(2)
+        for (let i = 0; i < chars.length; i++) {
+          const c = chars[i]
+          setCharId(c.char_id)
+          setCharState({ msg: `正在生成 ${i + 1}/${chars.length}：${c.name}…`, kind: '' })
+          pushLog(`   · ${i + 1}/${chars.length} ${c.name} 出图中…`)
+          await doCharViews(c.char_id)
+          pushLog(`  ✓ ${c.name} 三视图完成`)
+        }
+        setCharState({ msg: `${chars.length} 个角色的三视图全部完成`, kind: 'ok' })
+        pushLog(`✓ 人物三视图完成（${chars.length} 个角色）`)
+        await new Promise((r) => setTimeout(r, 300))
+      }
+
+      pushLog('③ 生成场景参考图…')
+      const sn = await doAsset('scenes', assetRatio.scenes)
+      pushLog(`✓ 场景参考图完成（${sn} 张）`)
+      setActive(3)
+      await new Promise((r) => setTimeout(r, 300))
+
+      pushLog('④ 生成道具参考图…')
+      const pn = await doAsset('props', assetRatio.props)
+      pushLog(`✓ 道具参考图完成（${pn} 张）`)
+      setActive(4)
+
+      pushLog('全部完成')
+      notify('全流程完成：拆解 + 所有参考图')
+    } catch (e) {
+      pushLog(`✗ 失败：${e.message}`)
+      notify(`全流程失败：${e.message}`, 'error')
+    } finally { clearStage(); refreshUsage() }
+  }
+
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text || ''); notify('已复制到剪贴板') }
+    catch { notify('复制失败，请手动选中复制', 'error') }
+  }
+
+  const downloadText = async () => {
+    if (!resultFile) { notify('没有可下载的文件', 'warning'); return }
+    const save = (txt) => {
+      const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' })
+      const a = document.createElement('a')
+      const href = URL.createObjectURL(blob)
+      a.href = href; a.download = resultFile
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(href), 4000)
+    }
+    try {
+      const data = await getResultText(resultFile)
+      save(data.content)
+      notify('文件已下载')
+    } catch (e) {
+      // 演示数据没有真实文件，直接下载页面上的文字
+      if (resultText) { save(resultText); notify('文件已下载（演示数据）'); return }
+      notify(`下载失败：${e.message}`, 'error')
+    }
+  }
+
+  const renderStep = () => {
+    switch (active) {
+      case 0:
+        return (
+          <Box>
+            <UploadSection videos={videos} setVideos={setVideos} selected={selected}
+              setSelected={setSelected} onUploaded={handleUploaded} busy={busy} />
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, my: 2.5 }}>
+              <Box sx={{ flex: 1, height: '1px', bgcolor: '#e9eef6' }} />
+              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                视频就绪后，接着接入 AI 拆解
+              </Typography>
+              <Box sx={{ flex: 1, height: '1px', bgcolor: '#e9eef6' }} />
+            </Box>
+            <DecomposeSection videos={videos} selected={selected} setSelected={setSelected}
+              cfg={cfg} setCfg={setCfg} onDecompose={handleDecompose} busy={busy} msg={msg} kind={kind}
+              apiConfigured={!!cfg.apiKey.trim()}
+              onOpenConfig={() => openConfig()} />
+          </Box>
+        )
+      case 1:
+        return <ResultSection result={result} text={resultText} tab={tab} setTab={setTab}
+          onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
+          onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta} />
+      case 2:
+        return <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
+          onGenOne={handleCharViews} onGenAll={handleGenAllChars}
+          busy={busy} busyId={charBusyId} state={charState} generated={charViews} />
+      case 3:
+        return <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
+          ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
+      case 4:
+        return <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
+          ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+      default: return null
+    }
+  }
+
+  return (
+    <Box className="app-shell" sx={{ minHeight: '100vh', py: 2.5, px: 2 }}>
+      <Container maxWidth="md">
+        {/* 标题行 */}
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Box sx={{ width: 38, height: 38, borderRadius: 2, display: 'grid', placeItems: 'center',
+              background: 'linear-gradient(135deg,#2563eb,#4f8df7)', color: '#fff', fontSize: 19, fontWeight: 700 }}>影</Box>
+            <Box>
+              <Typography sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.3 }}>爆款视频拆解工具</Typography>
+              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>上传 → 拆解 → 参考图，一步步完成</Typography>
+            </Box>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Tooltip arrow title={runAllTip}>
+              <span>
+                <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />}
+                  className="btn-lift" disabled={!!runAllBlocked}
+                  onClick={() => setConfirmRunAll(true)} sx={{ whiteSpace: 'nowrap' }}>
+                  一键生成全部
+                </Button>
+              </span>
+            </Tooltip>
+            <Button size="small" variant="outlined" color="secondary" onClick={loadDemo}>演示数据</Button>
+            <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
+              <Button size="small" variant="outlined" startIcon={<SettingsIcon />}
+                color={cfg.apiKey ? 'primary' : 'inherit'}
+                onClick={() => openConfig('', 'text')}>
+                剧本模型{cfg.apiKey ? ' ✓' : ''}
+              </Button>
+            </Tooltip>
+            <Tooltip title={`${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}`}>
+              <Button size="small" variant="outlined" startIcon={<AutoAwesomeIcon />}
+                sx={{ color: '#b45309', borderColor: '#fcd9a4', '&:hover': { borderColor: '#f0b768', bgcolor: '#fffaf2' } }}
+                onClick={() => openConfig('', 'image')}>
+                出图模型{imgSeparate && cfg.imageApiKey ? ' ✓' : ''}
+              </Button>
+            </Tooltip>
+            <Tooltip title="每个标签页是独立会话，数据只你自己可见">
+              <Chip size="small" icon={<ShieldOutlinedIcon />} color="success" variant="outlined" label="会话隔离" />
+            </Tooltip>
+          </Box>
+        </Box>
+
+        {/* 本会话消费统计 */}
+        <Paper className="panel fade-in" elevation={0} style={{ animationDelay: '60ms' }} sx={{ p: 1.5, mb: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <ReceiptLongIcon sx={{ color: '#2563eb', fontSize: 20 }} />
+            <Box sx={{ flex: 1, minWidth: 160 }}>
+              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>本会话消费</Typography>
+              <Typography className="hint-text" sx={{ fontSize: 11 }}>
+                输入 {usage.inputTokens.toLocaleString()} · 输出 {usage.outputTokens.toLocaleString()} token · 图片 {usage.images} 张
+              </Typography>
+            </Box>
+            <Typography sx={{ fontSize: 20, fontWeight: 700, color: '#059669', fontVariantNumeric: 'tabular-nums' }}>
+              ¥{costShown.toFixed(2)}
+            </Typography>
+            <Button size="small" onClick={() => setShowUsage((v) => !v)}>{showUsage ? '收起' : '明细'}</Button>
+          </Box>
+          <Collapse in={showUsage}>
+            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid #e6ebf2' }}>
+              {usage.items?.length ? usage.items.map((it, i) => (
+                <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
+                  <Typography sx={{ fontSize: 12, color: '#475569' }}>
+                    {it.label || (it.type === 'chat' ? 'AI 调用' : '生图')}
+                    <Typography component="span" className="hint-text" sx={{ ml: 1, fontSize: 11 }}>
+                      {it.type === 'chat' ? `${it.inputTokens}+${it.outputTokens} token` : `${it.count} 张`}
+                    </Typography>
+                  </Typography>
+                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#059669' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
+                </Box>
+              )) : <Typography className="hint-text">还没有消费记录，生成后这里会显示明细。</Typography>}
+              <Typography className="hint-text" sx={{ mt: 1, fontSize: 11 }}>
+                按内置豆包价格表估算（输入 ¥6/百万、输出 ¥30/百万 token，生图 ¥0.8/张）；实际账单以火山方舟为准。
+              </Typography>
+            </Box>
+          </Collapse>
+        </Paper>
+
+        {/* 步骤标签 */}
+        <Box className="step-tabs" sx={{ mb: 2 }}>
+          <Tabs value={active} onChange={(_, v) => !busy && changeStep(v)}
+            variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
+            sx={{ minHeight: 42, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
+            {STEPS.map((label, i) => {
+              const isDone = !!done[i]
+              return (
+                <Tab key={label} value={i} disableRipple
+                  icon={
+                    <Box className="tab-badge"
+                      sx={{ width: 20, height: 20, borderRadius: '50%', display: 'grid', placeItems: 'center',
+                        fontSize: 11, fontWeight: 600,
+                        bgcolor: isDone || active === i ? '#2563eb' : '#dbe2ea',
+                        color: isDone || active === i ? '#fff' : '#7c8a9a' }}>
+                      {isDone && active !== i
+                        ? <CheckCircleIcon className="pop-in" sx={{ fontSize: 13 }} />
+                        : i + 1}
+                    </Box>
+                  }
+                  iconPosition="start" label={label}
+                  sx={{ minHeight: 42, fontSize: 12, textTransform: 'none', fontWeight: active === i ? 700 : 400,
+                    color: active === i ? '#1d4ed8' : '#64748b', px: 1.5, minWidth: 0 }} />
+              )
+            })}
+          </Tabs>
+        </Box>
+
+        {/* 一键全流程入口已移到顶部按钮排，这里只保留进度日志 */}
+        {/* 全流程进度日志 */}
+        {flowLog.length > 0 && (
+          <Paper className="panel fade-in" elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#f8fbff', borderColor: '#dbeafe' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+              <LinearProgress variant="indeterminate" disabled={!busy}
+                sx={{ flex: 1, height: 5, borderRadius: 3,
+                  '& .MuiLinearProgress-bar': {
+                    backgroundImage: 'linear-gradient(90deg,#93c5fd,#2563eb,#93c5fd)',
+                    backgroundSize: '200% 100%',
+                    animation: 'shimmer 1.8s linear infinite',
+                  } }} />
+            </Box>
+            {flowLog.map((l, i) => (
+              <Typography key={i} className="log-line"
+                sx={{ fontSize: 12, color: l.text.startsWith('✓') ? '#059669' : l.text.startsWith('✗') ? '#dc2626' : '#475569', py: 0.15 }}>
+                {l.text}
+              </Typography>
+            ))}
+          </Paper>
+        )}
+
+        {/* 当前步骤内容 */}
+        {busy && busyKind !== 'all' && (
+          <Box className="fade-in busy-strip" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5,
+            px: 2, py: 1.25, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2 }}>
+            <span className="form-spinner" />
+            <Typography sx={{ fontSize: 13, color: '#1e40af' }}>{BUSY_LABEL[busyKind]}</Typography>
+          </Box>
+        )}
+        <Paper key={active} className="panel step-enter" elevation={0} sx={{ p: 2.5, minHeight: 360 }}>
+          {renderStep()}
+        </Paper>
+
+        {/* 给固定导航留出空间 */}
+        <Box sx={{ height: 84 }} />
+      </Container>
+
+      {/* 导航：固定在屏幕底部。mui-fixed 让弹框打开锁滚动时自动补滚动条宽度，
+          否则滚动条消失会让这条导航横向错一下 */}
+      <Box className="mui-fixed" sx={{
+        position: 'fixed', bottom: 0, left: 0, right: 0, width: '100%', zIndex: 20,
+        background: 'rgba(255,255,255,.96)',
+        backdropFilter: 'blur(10px)',
+        borderTop: '1px solid #e6ebf2',
+      }}>
+        <Container maxWidth="md" sx={{ py: 1.25 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>
+              第 {active + 1} / {STEPS.length} 步 · {STEPS[active]}
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              <Button disabled={active === 0 || busy} startIcon={<ChevronLeftIcon />}
+                onClick={() => changeStep(active - 1)} variant="outlined"
+                sx={{ minWidth: 96 }}>上一步</Button>
+              <Button disabled={active === STEPS.length - 1 || busy} endIcon={<ChevronRightIcon />}
+                onClick={() => changeStep(active + 1)} variant="contained"
+                sx={{ minWidth: 96 }}>下一步</Button>
+            </Box>
+          </Box>
+        </Container>
+      </Box>
+
+      {/* 剧本模型弹框 */}
+      <Dialog open={showConfig === 'text'} onClose={closeConfig} maxWidth="xs" fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.2, pb: 1 }}>
+          <Box sx={{ width: 34, height: 34, borderRadius: 2, display: 'grid', placeItems: 'center',
+            bgcolor: '#eff6ff', color: '#2563eb' }}>
+            <SettingsIcon sx={{ fontSize: 19 }} />
+          </Box>
+          <Box>
+            <Typography sx={{ fontSize: 16, fontWeight: 700 }}>剧本模型</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>看视频帧、写剧本</Typography>
+          </Box>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75, pt: 0.5 }}>
+            <Typography className="hint-text" sx={{ fontSize: 12 }}>
+              默认已填好豆包（火山方舟）。用「接入点 ID」的话，把中间那栏换成 ID 就行，其他不用动。
+            </Typography>
+            <TextField size="small" label="API 地址" fullWidth value={cfg.baseUrl}
+              onChange={(e) => setCfg((c) => ({ ...c, baseUrl: e.target.value }))} />
+            <TextField size="small" label="模型名 / 接入点 ID" fullWidth value={cfg.model}
+              onChange={(e) => setCfg((c) => ({ ...c, model: e.target.value }))}
+              helperText="要能看画面的模型" />
+            <TextField size="small" label="API Key" type="password" fullWidth value={cfg.apiKey}
+              onChange={(e) => { setCfg((c) => ({ ...c, apiKey: e.target.value })); if (keyError) setKeyError('') }}
+              placeholder="sk-..." error={!!keyError} helperText={keyError || ' '} />
+            {renderRememberBox()}
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>只影响写剧本</Typography>
+          <Button onClick={closeConfig} color="inherit">取消</Button>
+          <Button onClick={saveTextConfig} variant="contained" sx={{ minWidth: 88 }}>完成</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 出图模型弹框 */}
+      <Dialog open={showConfig === 'image'} onClose={closeConfig} maxWidth="xs" fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.2, pb: 1 }}>
+          <Box sx={{ width: 34, height: 34, borderRadius: 2, display: 'grid', placeItems: 'center',
+            bgcolor: '#fff7ed', color: '#d97706' }}>
+            <AutoAwesomeIcon sx={{ fontSize: 19 }} />
+          </Box>
+          <Box>
+            <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图模型</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物三视图、场景、道具</Typography>
+          </Box>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75, pt: 0.5 }}>
+            <Typography className="hint-text" sx={{ fontSize: 12 }}>
+              默认跟剧本模型用同一个账号（地址和 Key 都沿用）。如果画图想用别家，勾选下面那一项单独填。
+            </Typography>
+            <TextField size="small" label="图片模型名" fullWidth value={cfg.imageModel}
+              onChange={(e) => { setCfg((c) => ({ ...c, imageModel: e.target.value })); if (imgError) setImgError('') }}
+              error={!!imgError} helperText={imgError || '默认已填豆包 Seedream'} />
+            <Box sx={{ border: '1px dashed', borderColor: imgSeparate ? '#fcd9a4' : '#e6ebf2',
+              bgcolor: imgSeparate ? '#fffdf8' : 'transparent', borderRadius: 2, p: 1.5 }}>
+              <FormControlLabel
+                control={<Checkbox size="small" checked={imgSeparate}
+                  onChange={(e) => {
+                    const on = e.target.checked
+                    setImgSeparate(on)
+                    if (!on) {
+                      setCfg((c) => ({ ...c, imageBaseUrl: '', imageApiKey: '' }))
+                      storedImgKey.clear()
+                    }
+                  }} />}
+                label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>用另一个平台画图</Typography>}
+                sx={{ ml: 0, my: -0.5 }}
+              />
+              {imgSeparate ? (
+                <Box className="fade-in" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.25 }}>
+                  <TextField size="small" label="出图的 API 地址（可不填）" fullWidth value={cfg.imageBaseUrl}
+                    onChange={(e) => setCfg((c) => ({ ...c, imageBaseUrl: e.target.value }))}
+                    placeholder={cfg.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3'}
+                    helperText={<span>留空就用剧本的地址：{cfg.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3'}</span>} />
+                  <TextField size="small" label="出图的 API Key" type="password" fullWidth value={cfg.imageApiKey}
+                    onChange={(e) => { setCfg((c) => ({ ...c, imageApiKey: e.target.value })); if (imgError) setImgError('') }}
+                    placeholder="留空则仍用剧本那个 Key" />
+                </Box>
+              ) : (
+                <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
+                  现在用的是：{cfg.baseUrl} 的账号
+                </Typography>
+              )}
+              <Typography sx={{ fontSize: 11.5, color: '#a16207', mt: 1.25, lineHeight: 1.7 }}>
+                豆包的文字和画图是同一家平台，地址都是 https://ark.cn-beijing.volces.com/api/v3，Key 也通用。
+                所以只要还用豆包，这一项不用勾，直接取消勾选即可。
+              </Typography>
+            </Box>
+            {renderRememberBox()}
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>只影响画参考图</Typography>
+          <Button onClick={closeConfig} color="inherit">取消</Button>
+          <Button onClick={saveImageConfig} variant="contained" sx={{ minWidth: 88,
+            bgcolor: '#d97706', '&:hover': { bgcolor: '#b45309' } }}>完成</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 一键全流程确认：这个动作会连续出很多张图，先让人看清再点 */}
+      <Dialog open={confirmRunAll} onClose={() => setConfirmRunAll(false)} maxWidth="xs" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>确定一次跑完整个流程？</Typography>
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+            会按顺序自动执行，中途不用你管：
+          </Typography>
+          <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 2.4, fontSize: 12.5, color: '#334155', lineHeight: 1.95 }}>
+            <li>拆解 <b>{selected || '已选的视频'}</b>，得到剧本与人物、场景、道具清单</li>
+            <li>给每个角色各出一张 16:9 三视图</li>
+            <li>生成全部场景参考图（{assetRatio.scenes}）</li>
+            <li>生成全部道具参考图（{assetRatio.props}）</li>
+          </Box>
+          <Box sx={{ mt: 1.5, p: 1.2, bgcolor: '#fffbeb', border: '1px solid #fde9b8', borderRadius: 1.5, fontSize: 11.5, color: '#92400e', lineHeight: 1.7 }}>
+            会消耗生图额度，张数 = 角色数 + 场景数 + 道具数。跑的过程中可以随时关掉页面，已出的图会留在会话里。
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setConfirmRunAll(false)} color="inherit">再想想</Button>
+          <Button variant="contained" onClick={() => { setConfirmRunAll(false); handleRunAll() }} sx={{ minWidth: 96 }}>
+            开始生成
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Snackbar open={!!toast.text} autoHideDuration={2600} onClose={() => setToast({ text: '', severity: 'success' })}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert onClose={() => setToast({ text: '', severity: 'success' })} severity={toast.severity} variant="filled" sx={{ width: '100%' }}>
+          {toast.text}
+        </Alert>
+      </Snackbar>
+    </Box>
+  )
+}

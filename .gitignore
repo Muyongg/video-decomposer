@@ -1,0 +1,18 @@
+# 依赖
+node_modules/
+source/node_modules/
+
+# 构建中间产物（发布用的 public/ 是提交的）
+source/dist/
+
+# 会话数据：真实上传的视频、抽帧、生成图、剧本，绝不能进仓库
+storage/
+
+# 环境与密钥
+.env
+.env.*
+*.local
+
+# 系统与日志
+.DS_Store
+*.log

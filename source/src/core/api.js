@@ -1,0 +1,104 @@
+// 前端 → 后端接口封装。所有请求带本标签页独立会话 ID，与后端隔离机制配套。
+
+// 每个标签页一个独立 ID（sessionStorage 不跨标签页共享）
+const SID = (() => {
+  let s
+  try { s = sessionStorage.getItem('vd_sid') } catch { /* ignore */ }
+  if (!s || !/^[a-f0-9]{32}$/.test(s)) {
+    const bytes = new Uint8Array(16)
+    if (globalThis.crypto?.getRandomValues) {
+      crypto.getRandomValues(bytes)
+      s = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+    } else {
+      s = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+    }
+    try { sessionStorage.setItem('vd_sid', s) } catch { /* ignore */ }
+  }
+  return s
+})()
+
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
+export async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}), 'X-Session-Id': SID }
+  const resp = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  let data
+  try {
+    data = await resp.json()
+  } catch {
+    throw new Error(`响应不是合法 JSON（HTTP ${resp.status}）`)
+  }
+  if (!resp.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${resp.status}`)
+  }
+  return data
+}
+
+const post = (path, body) => api(path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+// 阶段一：分片上传
+export const uploadChunk = (payload) => post('/api/upload_chunk', payload)
+export const listVideos = () => api('/api/video')
+export const deleteVideo = (name) => api(`/api/video?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
+
+// 本会话费用统计
+export const getUsage = () => api('/api/usage')
+
+// 阶段二：拆解
+export const decompose = (payload) => post('/api/decompose', payload)
+export const listCharacters = () => api('/api/characters')
+export const getResultText = (name) => api(`/api/result?name=${encodeURIComponent(name)}&sid=${SID}`)
+export const getStoryboard = () => api('/api/storyboard')
+
+// 剧本规范（skill）：列表与全文
+export const listSkills = () => api('/api/skills')
+export const getSkill = (id) => api(`/api/skill?id=${encodeURIComponent(id)}&sid=${SID}`)
+
+// 阶段三A：人物四视图
+export const genPrompts = (payload) => post('/api/gen_prompts', payload)
+export const genViews = (payload) => post('/api/gen_views', payload)
+
+// 阶段三B/C：场景、道具
+export const genScenesPrompts = (payload) => post('/api/gen_scenes_prompts', payload)
+export const genScenes = (payload) => post('/api/gen_scenes', payload)
+export const genPropsPrompts = (payload) => post('/api/gen_props_prompts', payload)
+export const genProps = (payload) => post('/api/gen_props', payload)
+
+// 图片地址（img/video 标签走不了 header，用 query 带 SID）
+export const imageUrl = (name) => `${API_BASE}/api/character_image?name=${encodeURIComponent(name)}&sid=${SID}`
+export const assetImageUrl = (name) => `${API_BASE}/api/asset_image?name=${encodeURIComponent(name)}&sid=${SID}`
+export const clipVideoUrl = (name) => `${API_BASE}/api/clip_video?name=${encodeURIComponent(name)}&sid=${SID}`
+
+export function fileSliceToBase64(slice) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+    reader.onerror = () => reject(new Error('读取文件失败'))
+    reader.readAsDataURL(slice)
+  })
+}
+
+// API Key 的本地保存（纯浏览器 localStorage，不上传服务器）
+const makeStore = (name) => ({
+  get() {
+    try { return localStorage.getItem(name) || '' } catch { return '' }
+  },
+  set(v) {
+    try { localStorage.setItem(name, v) } catch { /* 存储不可用则忽略 */ }
+  },
+  clear() {
+    try { localStorage.removeItem(name) } catch { /* ignore */ }
+  },
+})
+
+// 剧本/拆解用的 Key，和出图用的 Key 分开存：两边可能是不同平台的账号
+export const storedKey = makeStore('vd_api_key')
+export const storedImgKey = makeStore('vd_image_api_key')
+// 非密钥类配置（地址、模型名）单独存一份，刷新后不会出现「有 Key 没地址」的错配
+export const storedCfg = makeStore('vd_cfg')
+
+export { SID }
