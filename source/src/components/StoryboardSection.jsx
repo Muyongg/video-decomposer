@@ -1,0 +1,139 @@
+import React from 'react'
+import {
+  Box, Typography, Button, TextField, Chip, IconButton, Tooltip, MenuItem, Select, Alert,
+} from '@mui/material'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import SaveIcon from '@mui/icons-material/Save'
+import MovieFilterIcon from '@mui/icons-material/MovieFilter'
+import { Msg, StepTitle } from './Common.jsx'
+
+const STYLES = [
+  '写实电影感，浅景深，自然光',
+  '写实悬疑感，低调布光，冷色调',
+  '写实生活流，柔和自然光，暖色调',
+  '国风奇幻感，丁达尔光，电影级调色',
+  '黑白胶片质感，高对比，颗粒感',
+]
+
+function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy }) {
+  const seg = Number(item.seg_no) || index + 1
+  const mine = busy && Number(busyId) === seg
+  const empty = !String(item.prompt || '').trim()
+  return (
+    <Box
+      className="fade-up"
+      sx={{
+        border: '1px solid', borderColor: empty ? '#fde68a' : '#e6ebf2',
+        bgcolor: empty ? '#fffdf7' : '#fff',
+        borderRadius: 2.5, p: 1.75, display: 'flex', flexDirection: 'column', gap: 1.25,
+        animationDelay: `${Math.min(index, 8) * 40}ms`,
+      }}
+    >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box className="seg-badge">第 {seg} 镜</Box>
+        {item.time_range && <Chip size="small" variant="outlined" label={item.time_range} sx={{ height: 22, fontSize: 11.5 }} />}
+        {item.shot && (
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 1, minWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {item.shot}
+          </Typography>
+        )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 'none' }}>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>时长</Typography>
+          <TextField size="small" type="number" value={item.duration}
+            onChange={(e) => onChange(seg, { duration: Number(e.target.value) || 4 })}
+            inputProps={{ min: 4, max: 30, style: { width: 46, padding: '4px 6px', fontSize: 12.5, textAlign: 'center' } }} />
+          <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>秒</Typography>
+        </Box>
+        <Tooltip title={mine ? '正在生成…' : '只重新生成这一镜'}>
+          <span>
+            <IconButton size="small" onClick={() => onGenOne(seg)} disabled={busy} sx={{ color: '#6366f1' }}>
+              <RefreshIcon fontSize="small" className={mine ? 'spin' : ''} />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <Tooltip title="复制这一条提示词">
+          <IconButton size="small" onClick={() => onCopy(item.prompt)} disabled={!item.prompt}>
+            <ContentCopyIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>
+      </Box>
+
+      {(item.plot || item.dialogue) && (
+        <Box sx={{ fontSize: 12, color: '#64748b', bgcolor: '#f8fafc', borderRadius: 1.5, px: 1.25, py: 0.75, lineHeight: 1.7 }}>
+          {item.plot && <Box><Box component="span" sx={{ color: '#94a3b8' }}>剧情：</Box>{item.plot}</Box>}
+          {item.dialogue && <Box><Box component="span" sx={{ color: '#94a3b8' }}>台词：</Box>{item.dialogue}</Box>}
+        </Box>
+      )}
+
+      <TextField
+        multiline minRows={2} maxRows={8} fullWidth size="small"
+        value={item.prompt}
+        onChange={(e) => onChange(seg, { prompt: e.target.value })}
+        placeholder={empty ? '这一镜还没有提示词，点右上角刷新单独生成，或点上方的「生成全部提示词」' : ''}
+        sx={{ '& textarea': { fontSize: 13, lineHeight: 1.75 } }}
+      />
+    </Box>
+  )
+}
+
+export default function StoryboardSection({
+  items, style, setStyle, busy, busyId,
+  onChangeItem, onGenAll, onGenOne, onSave, onCopy, msg, kind,
+}) {
+  const list = Array.isArray(items) ? items : []
+  const done = list.filter((x) => String(x.prompt || '').trim()).length
+
+  return (
+    <Box>
+      <StepTitle num="6">分镜提示词</StepTitle>
+      <Typography className="hint-text" sx={{ mb: 1.5 }}>
+        把第 1 步拆出的分镜表，逐镜改写成能直接喂给视频模型的中文提示词。生成后可以逐条改，改完记得保存。
+      </Typography>
+
+      {!list.length ? (
+        <Box className="empty-state" sx={{ py: 5 }}>
+          <MovieFilterIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+          <Typography className="hint-text">还没有分镜数据，先在第 1 步完成拆解</Typography>
+        </Box>
+      ) : (
+        <>
+          <Box className="sb-toolbar">
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 220 }}>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>画面风格</Typography>
+              <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
+                sx={{ fontSize: 12.5, flex: 1, maxWidth: 320, bgcolor: '#fff' }}>
+                {STYLES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{s}</MenuItem>)}
+              </Select>
+            </Box>
+            <Chip size="small" variant="outlined" label={`已生成 ${done} / ${list.length}`}
+              color={done === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5 }} />
+            <Button size="small" variant="outlined" startIcon={<SaveIcon sx={{ fontSize: 16 }} />}
+              onClick={onSave} disabled={busy || !done} sx={{ flex: 'none' }}>
+              保存修改
+            </Button>
+            <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
+              onClick={onGenAll} disabled={busy} sx={{ flex: 'none' }}>
+              {busy && !busyId ? '正在生成全部…' : done ? '全部重新生成' : '生成全部提示词'}
+            </Button>
+          </Box>
+
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.75 }}>
+            {list.map((it, i) => (
+              <SegCard key={it.seg_no || i} item={it} index={i} busy={busy} busyId={busyId}
+                onChange={onChangeItem} onGenOne={onGenOne} onCopy={onCopy} />
+            ))}
+          </Box>
+        </>
+      )}
+
+      <Msg text={msg} kind={kind} />
+      {list.length > 0 && done === list.length && !busy && (
+        <Alert severity="info" sx={{ mt: 1.5, py: 0.25, fontSize: 12.5 }}>
+          提示词齐了，去第 7 步「视频生成」按镜头出片。一次全生成会按镜头数计费，建议先用 480p 试一条看效果。
+        </Alert>
+      )}
+    </Box>
+  )
+}

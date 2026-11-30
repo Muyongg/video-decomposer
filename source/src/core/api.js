@@ -69,6 +69,14 @@ export const genPropsPrompts = (payload) => post('/api/gen_props_prompts', paylo
 export const genProps = (payload) => post('/api/gen_props', payload)
 
 // 图片地址（img/video 标签走不了 header，用 query 带 SID）
+export const getStoryboardPrompts = () => api('/api/storyboard_prompts')
+export const genStoryboardPrompts = (payload) => post('/api/storyboard_prompts', payload)
+export const saveStoryboardPrompts = (payload) => post('/api/storyboard_prompt_save', payload)
+
+export const clipStart = (payload) => post('/api/clip/start', payload)
+export const clipPoll = (payload) => post('/api/clip/poll', payload)
+export const clipReset = (payload) => post('/api/clip/reset', payload)
+
 export const imageUrl = (name) => `${API_BASE}/api/character_image?name=${encodeURIComponent(name)}&sid=${SID}`
 export const assetImageUrl = (name) => `${API_BASE}/api/asset_image?name=${encodeURIComponent(name)}&sid=${SID}`
 export const clipVideoUrl = (name) => `${API_BASE}/api/clip_video?name=${encodeURIComponent(name)}&sid=${SID}`

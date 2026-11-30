@@ -1,6 +1,21 @@
 export const DOUBAO_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
 export const DOUBAO_MODEL = 'doubao-seed-2-1-pro-260915'
 export const IMAGE_MODEL = 'doubao-seedream-5-5-261028'
+export const VIDEO_MODEL = 'doubao-seedance-2-5-260628'
+
+// 视频生成参数档位（Seedance）
+export const VIDEO_RATIOS = [
+  { key: '16:9', label: '16:9 横屏' },
+  { key: '9:16', label: '9:16 竖屏' },
+  { key: '1:1', label: '1:1 方形' },
+  { key: '4:3', label: '4:3 宽幅' },
+  { key: '21:9', label: '21:9 宽银幕' },
+]
+export const VIDEO_RESOLUTIONS = [
+  { key: '480p', label: '480p 草稿' },
+  { key: '720p', label: '720p 标准' },
+  { key: '1080p', label: '1080p 高清' },
+]
 
 // 参考图可选尺寸：key 传给后端，aspect 用于前端卡片比例预览
 export const SIZE_OPTIONS = [

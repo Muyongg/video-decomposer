@@ -16,14 +16,21 @@ import UploadSection from './components/UploadSection.jsx'
 import DecomposeSection from './components/DecomposeSection.jsx'
 import ResultSection from './components/ResultSection.jsx'
 import { CharacterViews, AssetBlock } from './components/AssetSection.jsx'
+import StoryboardSection from './components/StoryboardSection.jsx'
+import VideoSection from './components/VideoSection.jsx'
 import {
   listVideos, listCharacters, decompose, getResultText, getUsage,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
+  getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
+  clipStart, clipPoll, clipReset, clipVideoUrl,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
 } from './core/api.js'
-import { DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL } from './core/constants.js'
+import {
+  DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
+  VIDEO_RATIOS, VIDEO_RESOLUTIONS, aspectOf,
+} from './core/constants.js'
 
-const STEPS = ['上传并拆解', '拆解结果', '人物三视图', '场景参考图', '道具参考图']
+const STEPS = ['上传并拆解', '拆解结果', '人物三视图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
 
 // 全局只维护一套配置，所有步骤共用
 const INITIAL_CFG = {
@@ -31,6 +38,7 @@ const INITIAL_CFG = {
   model: DOUBAO_MODEL,
   apiKey: '',
   imageModel: IMAGE_MODEL,
+  videoModel: VIDEO_MODEL,
   imageBaseUrl: '', // 留空 = 跟剧本用同一个地址
   imageApiKey: '', // 留空 = 跟剧本用同一个 Key
   sysPrompt: '',
@@ -225,6 +233,7 @@ export default function App() {
       baseUrl: saved.baseUrl || INITIAL_CFG.baseUrl,
       model: saved.model || INITIAL_CFG.model,
       imageModel: saved.imageModel || INITIAL_CFG.imageModel,
+      videoModel: saved.videoModel || INITIAL_CFG.videoModel,
       imageBaseUrl: saved.imageBaseUrl || '',
       apiKey: storedKey.get(),
       imageApiKey: storedImgKey.get(),
@@ -254,6 +263,20 @@ export default function App() {
   const [sceneState, setSceneState] = useState(emptyAsset())
   const [propState, setPropState] = useState(emptyAsset())
   const [assetRatio, setAssetRatio] = useState({ scenes: '16:9', props: '1:1' })
+
+  // 第 6 步：分镜提示词
+  const [sbItems, setSbItems] = useState([])
+  const [sbStyle, setSbStyle] = useState('写实电影感，浅景深，自然光')
+  const [sbBusy, setSbBusy] = useState(false)
+  const [sbBusyId, setSbBusyId] = useState(0)
+  const [sbState, setSbState] = useState({ msg: '', kind: '' })
+
+  // 第 7 步：视频生成
+  const [clipJobs, setClipJobs] = useState({})
+  const [clipBusy, setClipBusy] = useState('')
+  const [clipPending, setClipPending] = useState(0)
+  const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
+  const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
@@ -292,6 +315,7 @@ export default function App() {
         baseUrl: cfg.baseUrl.trim(),
         model: cfg.model.trim(),
         imageModel: cfg.imageModel.trim(),
+        videoModel: cfg.videoModel.trim(),
         imageBaseUrl: imgSeparate ? cfg.imageBaseUrl.trim() : '',
       }))
     } else {
@@ -323,6 +347,7 @@ export default function App() {
         baseUrl: cfg.baseUrl.trim(),
         model: cfg.model.trim(),
         imageModel: cfg.imageModel.trim(),
+        videoModel: cfg.videoModel.trim(),
         imageBaseUrl: imgSeparate ? ib : '',
       }))
     } else {
@@ -374,6 +399,7 @@ export default function App() {
     base_url: cfg.baseUrl.trim(),
     api_key: cfg.apiKey.trim(),
     image_model: cfg.imageModel.trim(),
+    video_model: cfg.videoModel.trim(),
     image_base_url: cfg.imageBaseUrl.trim(),
     image_api_key: cfg.imageApiKey.trim(),
   })
@@ -427,7 +453,20 @@ export default function App() {
     setCharState({ msg: '演示数据：3 个角色的三视图已生成', kind: 'ok' })
     setSceneState({ msg: '演示数据：场景参考图完成（3 张，16:9）', kind: 'ok', prompts: null, images: DEMO.images.scenes, ratio: '16:9' })
     setPropState({ msg: '演示数据：道具参考图完成（3 张，1:1）', kind: 'ok', prompts: null, images: DEMO.images.props, ratio: '1:1' })
-    setDone({ 0: true, 1: true, 2: true, 3: true, 4: true })
+    // 演示分镜提示词：按分镜表逐镜拼出一份可直接看的成品
+    const sbEg = [
+      '雨夜码头，蓝色集装箱堆叠，地面有积水反光。四十岁上下的短发男人林锋穿黑色夹克与战术靴，从雨幕中走近，抬头打量四周，表情警惕。镜头从远景缓缓推至中景，冷蓝路灯与暖黄集装箱灯箱形成对比，写实电影感，浅景深。',
+      '仓库内部，高货架间狭窄过道，昏暗的顶灯。林锋压低身子快速穿行，突然与两名持枪男子近身缠斗，扭腕夺枪，动作干脆利落。镜头贴身后跟再切到近景，手持轻微晃动，冷绿光源，写实动作片质感。',
+      '雨后的天台，边缘积水，远处城市灯火。林锋单手揪着刘总的衣领把人抵在水泥矮墙上，逼近逼问，表情紧绷。镜头从面部特写快速拉远转为俯拍，湿冷环境光，高对比，写实电影感。',
+      '黎明时分的天台，天空泛出灰蓝与橙红。林锋蹲下抱住扑过来的女儿，两人肩背轻微起伏。镜头缓慢升空拉远，把整座城市与两个身影一同收进画面，暖光渐起，写实电影感，浅景深。',
+    ]
+    const demoSb = (DEMO.result.storyboard || []).map((s, i) => ({
+      ...s, duration: [6, 8, 8, 6][i] || 6, prompt: sbEg[i] || '',
+    }))
+    setSbItems(demoSb)
+    setSbState({ msg: '演示数据：4 条分镜提示词已生成，可逐条修改', kind: 'ok' })
+    setClipJobs({})
+    setDone({ 0: true, 1: true, 2: true, 3: true, 4: true, 5: true })
     setActive(1)
     notify('已载入演示数据（剧本按「进阶规范」排版，可在第一步切换规范对比）')
   }
@@ -562,6 +601,177 @@ export default function App() {
   const handleScenes = makeAssetHandler('scenes')
   const handleProps = makeAssetHandler('props')
 
+  // ---------- 第 6 步：分镜提示词 ----------
+  const loadSb = useCallback(async () => {
+    try {
+      const d = await getStoryboardPrompts()
+      if (Array.isArray(d.items) && d.items.length) {
+        setSbItems(d.items)
+        if (d.items.some((x) => String(x.prompt || '').trim())) markDone(5)
+        return
+      }
+      // 还没生成过：先用分镜表铺一份空壳，方便看清有几镜
+      const sb = await getStoryboard()
+      const segs = sb.segments || []
+      if (segs.length) setSbItems(segs.map((x) => ({ ...x, duration: 5, prompt: '' })))
+    } catch { /* 静默 */ }
+  }, [])
+
+  const handleGenSb = async (segNo = 0) => {
+    if (!cfg.apiKey.trim()) { setSbState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
+    if (!sbItems.length) { setSbState({ msg: '还没有分镜数据，先在第 1 步完成拆解', kind: 'err' }); return }
+    setSbBusy(true)
+    setSbBusyId(segNo || 0)
+    setSbState({ msg: segNo ? `正在重新生成第 ${segNo} 镜…` : `正在逐镜生成 ${sbItems.length} 条提示词，请稍候…`, kind: '' })
+    try {
+      const d = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, seg_no: segNo || undefined })
+      setSbItems(d.items || [])
+      markDone(5)
+      setSbState({ msg: segNo ? `第 ${segNo} 镜已重新生成` : `已生成 ${d.items.length} 条提示词，可逐条修改后保存`, kind: 'ok' })
+      refreshUsage()
+    } catch (e) {
+      setSbState({ msg: `生成失败：${e.message}`, kind: 'err' })
+    } finally {
+      setSbBusy(false)
+      setSbBusyId(0)
+    }
+  }
+
+  const handleSbSave = async () => {
+    try {
+      await saveStoryboardPrompts({ items: sbItems })
+      notify('提示词已保存')
+    } catch (e) {
+      setSbState({ msg: `保存失败：${e.message}`, kind: 'err' })
+    }
+  }
+
+  const changeSbItem = (segNo, patch) => setSbItems((list) =>
+    list.map((it) => (Number(it.seg_no) === Number(segNo) ? { ...it, ...patch } : it)))
+
+  // ---------- 第 7 步：视频生成 ----------
+  const pollOnce = useCallback(async () => {
+    if (!cfg.apiKey.trim()) return
+    try {
+      const d = await clipPoll({
+        base_url: cfg.baseUrl.trim(), api_key: cfg.apiKey.trim(),
+        image_model: cfg.imageModel.trim(), video_model: cfg.videoModel.trim(),
+        image_base_url: cfg.imageBaseUrl.trim(), image_api_key: cfg.imageApiKey.trim(),
+      })
+      setClipJobs(d.jobs || {})
+      setClipPending(d.pending || 0)
+      const list = Object.values(d.jobs || {})
+      if (list.some((j) => j.status === 'succeeded')) markDone(6)
+      // 全部跑完时，把「正在后台生成」这类过程提示换成结果，避免一直挂在那里
+      if (!d.pending && list.length) {
+        const okN = list.filter((j) => j.status === 'succeeded').length
+        const failN = list.filter((j) => ['failed', 'expired', 'cancelled'].includes(j.status)).length
+        setVideoState((cur) => {
+          if (!/正在后台生成|等待出片|已提交/.test(cur.msg || '')) return cur
+          if (!okN && !failN) return cur
+          return {
+            msg: failN ? `${okN} 条完成，${failN} 条失败，失败的可点「重试」` : `全部完成（${okN} 条）`,
+            kind: failN ? 'err' : 'ok',
+          }
+        })
+      }
+    } catch { /* 单次轮询失败不影响后续 */ }
+  }, [cfg])
+
+  const clipPayload = (it) => ({
+    ...apiPayload(),
+    seg_no: it.seg_no,
+    prompt: it.prompt,
+    duration: it.duration || 5,
+    ratio: videoOpt.ratio,
+    resolution: videoOpt.resolution,
+    watermark: videoOpt.watermark,
+    generate_audio: videoOpt.audio,
+  })
+
+  const handleClipStart = async (segNo) => {
+    if (!cfg.apiKey.trim()) { setVideoState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
+    const it = sbItems.find((x) => Number(x.seg_no) === Number(segNo))
+    if (!it || !String(it.prompt || '').trim()) { setVideoState({ msg: `第 ${segNo} 镜还没有提示词`, kind: 'err' }); return }
+    setClipBusy(String(segNo))
+    try {
+      const d = await clipStart(clipPayload(it))
+      setVideoState({
+        msg: `第 ${segNo} 镜已提交${d.degraded ? '（参考图未被接口接受，已改用纯文字生成）' : ''}，等待出片…`,
+        kind: 'ok',
+      })
+      markDone(6)
+      await pollOnce()
+    } catch (e) {
+      setVideoState({ msg: `第 ${segNo} 镜提交失败：${e.message}`, kind: 'err' })
+    } finally {
+      setClipBusy('')
+    }
+  }
+
+  const handleClipAll = async () => {
+    if (!cfg.apiKey.trim()) { setVideoState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
+    const todo = sbItems.filter((it) => {
+      if (!String(it.prompt || '').trim()) return false
+      const st = clipJobs[String(it.seg_no)]?.status
+      return !['succeeded', 'queued', 'running'].includes(st)
+    })
+    if (!todo.length) { notify('没有待生成的镜头'); return }
+    setVideoState({ msg: `正在逐条提交 ${todo.length} 个镜头…`, kind: '' })
+    let ok = 0
+    let fail = 0
+    let lastErr = ''
+    for (const it of todo) {
+      setClipBusy(String(it.seg_no))
+      try {
+        await clipStart(clipPayload(it))
+        ok += 1
+      } catch (e) {
+        fail += 1
+        lastErr = `第 ${it.seg_no} 镜：${e.message}`
+      }
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    setClipBusy('')
+    markDone(6)
+    await pollOnce()
+    setVideoState({
+      msg: fail ? `已提交 ${ok} 条，${fail} 条失败（${lastErr}）` : `已提交 ${ok} 条，正在后台生成，完成后自动出现在下面`,
+      kind: fail ? 'err' : 'ok',
+    })
+  }
+
+  const handleClipReset = async (segNo) => {
+    try {
+      const d = await clipReset({ seg_no: segNo })
+      setClipJobs(d.jobs || {})
+      setVideoState({ msg: '', kind: '' })
+    } catch (e) {
+      setVideoState({ msg: `重置失败：${e.message}`, kind: 'err' })
+    }
+  }
+
+  // 已完成的镜头点「重新生成」：清掉旧任务记录，再重新提交一条
+  const handleClipRedo = async (segNo) => {
+    await handleClipReset(segNo)
+    await handleClipStart(segNo)
+  }
+
+  // 进入分镜 / 视频步骤时按需加载已保存的提示词
+  useEffect(() => {
+    if (active >= 5 && !sbItems.length) loadSb()
+  }, [active, sbItems.length, loadSb])
+
+  // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
+  useEffect(() => {
+    if (active !== 6) return undefined
+    let alive = true
+    const tick = () => { if (alive) pollOnce() }
+    tick()
+    const id = setInterval(tick, 6000)
+    return () => { alive = false; clearInterval(id) }
+  }, [active, pollOnce])
+
   // 一键全流程按钮：先说明为什么不能点，能点时说清会发生什么
   const runAllBlocked = busy
     ? '正在执行，等这一轮跑完'
@@ -610,9 +820,17 @@ export default function App() {
       const pn = await doAsset('props', assetRatio.props)
       pushLog(`✓ 道具参考图完成（${pn} 张）`)
       setActive(4)
+      await new Promise((r) => setTimeout(r, 300))
 
-      pushLog('全部完成')
-      notify('全流程完成：拆解 + 所有参考图')
+      pushLog('⑤ 生成分镜提示词…')
+      setActive(5)
+      const sb = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle })
+      setSbItems(sb.items || [])
+      markDone(5)
+      pushLog(`✓ 分镜提示词完成（${(sb.items || []).length} 条）`)
+
+      pushLog('全部完成，去第 7 步可以按镜头出视频')
+      notify('全流程完成：拆解 + 参考图 + 分镜提示词')
     } catch (e) {
       pushLog(`✗ 失败：${e.message}`)
       notify(`全流程失败：${e.message}`, 'error')
@@ -679,6 +897,21 @@ export default function App() {
       case 4:
         return <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
           ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+      case 5:
+        return <StoryboardSection
+          items={sbItems} style={sbStyle} setStyle={setSbStyle}
+          busy={sbBusy} busyId={sbBusyId}
+          onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
+          onSave={handleSbSave} onCopy={copy}
+          msg={sbState.msg} kind={sbState.kind} />
+      case 6:
+        return <VideoSection
+          items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
+          onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
+          busy={clipBusy} pending={clipPending}
+          msg={videoState.msg} kind={videoState.kind}
+          ready={!!cfg.apiKey.trim()}
+          videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />
       default: return null
     }
   }
@@ -899,7 +1132,7 @@ export default function App() {
           </Box>
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图模型</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物三视图、场景、道具</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物三视图、场景、道具，以及第 7 步的视频</Typography>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -910,6 +1143,11 @@ export default function App() {
             <TextField size="small" label="图片模型名" fullWidth value={cfg.imageModel}
               onChange={(e) => { setCfg((c) => ({ ...c, imageModel: e.target.value })); if (imgError) setImgError('') }}
               error={!!imgError} helperText={imgError || '默认已填豆包 Seedream'} />
+            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
+            <TextField size="small" label="视频模型名（第 7 步用）" fullWidth value={cfg.videoModel}
+              onChange={(e) => setCfg((c) => ({ ...c, videoModel: e.target.value }))}
+              helperText="豆包 Seedance，默认已填；生成视频时用上面这套地址和 Key" />
+            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
             <Box sx={{ border: '1px dashed', borderColor: imgSeparate ? '#fcd9a4' : '#e6ebf2',
               bgcolor: imgSeparate ? '#fffdf8' : 'transparent', borderRadius: 2, p: 1.5 }}>
               <FormControlLabel
@@ -971,9 +1209,10 @@ export default function App() {
             <li>给每个角色各出一张 16:9 三视图</li>
             <li>生成全部场景参考图（{assetRatio.scenes}）</li>
             <li>生成全部道具参考图（{assetRatio.props}）</li>
+            <li>逐镜生成分镜提示词（视频生成留给你手动决定，避免一次跑太多）</li>
           </Box>
           <Box sx={{ mt: 1.5, p: 1.2, bgcolor: '#fffbeb', border: '1px solid #fde9b8', borderRadius: 1.5, fontSize: 11.5, color: '#92400e', lineHeight: 1.7 }}>
-            会消耗生图额度，张数 = 角色数 + 场景数 + 道具数。跑的过程中可以随时关掉页面，已出的图会留在会话里。
+            会消耗生图额度，张数 = 角色数 + 场景数 + 道具数，另外加一次文本调用出分镜提示词。跑的过程中可以随时关掉页面，已出的结果会留在会话里。
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>

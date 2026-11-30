@@ -385,8 +385,10 @@ app.post('/api/decompose', wrap(async (req, res) => {
   fillIds(result.characters, 'char_id', 'C')
   fillIds(result.scenes, 'scene_id', 'S')
   fillIds(result.props, 'prop_id', 'P')
-  // 换了新剧本，上一版的人物四视图不再沿用
-  try { fs.rmSync(path.join(dir, 'characters.json'), { force: true }) } catch { /* ignore */ }
+  // 换了新剧本，上一版的人物四视图、分镜提示词、视频任务都不再沿用
+  for (const f of ['characters.json', 'storyboard_prompts.json', path.join('clips', 'jobs.json')]) {
+    try { fs.rmSync(path.join(dir, f), { force: true }) } catch { /* ignore */ }
+  }
 
   const reportsDir = path.join(dir, 'reports')
   fs.mkdirSync(reportsDir, { recursive: true })
@@ -600,13 +602,288 @@ app.get('/api/usage', wrap((req, res) => {
   res.json({ ok: true, total: +total.toFixed(4), inputTokens, outputTokens, images, items: list })
 }))
 
-// ---------- 阶段四：视频生成（占位，待接入 Seedance 异步接口） ----------
-app.post('/api/clip/start', wrap((req, res) => {
-  throw new Error('阶段④视频生成尚未接入：需要豆包 Seedance 异步任务接口，可后续补充')
+// ---------- 阶段五：分镜表 → 视频生成提示词 ----------
+const SB_PROMPTS = 'storyboard_prompts.json'
+
+function readJsonFile(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return fallback }
+}
+
+function parseModelArray(raw) {
+  let text = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  const s = text.indexOf('['), e = text.lastIndexOf(']')
+  if (s < 0 || e < s) throw new Error('模型未返回 JSON 数组：' + String(raw).slice(0, 200))
+  try {
+    const arr = JSON.parse(text.slice(s, e + 1))
+    if (!Array.isArray(arr)) throw new Error('不是数组')
+    return arr
+  } catch (err) {
+    throw new Error('提示词解析失败：' + err.message)
+  }
+}
+
+// 分镜提示词 system：把分镜表转成可直接喂给 Seedance 的中文提示词
+function buildStoryboardSystem(result, segs, style) {
+  const chars = (Array.isArray(result.characters) ? result.characters : [])
+    .map((c) => `${c.name || c.char_id}（${[c.appearance, c.clothing].filter(Boolean).join('，') || '以画面为准'}）`)
+    .join('；') || '（无）'
+  const scenes = (Array.isArray(result.scenes) ? result.scenes : [])
+    .map((s) => `${s.scene_id || ''} ${s.description || ''}${s.environment ? '，' + s.environment : ''}`)
+    .join('；') || '（无）'
+  const props = (Array.isArray(result.props) ? result.props : [])
+    .map((p) => `${p.name || ''}：${p.description || ''}`)
+    .join('；') || '（无）'
+  const rows = segs
+    .map((s) => `${s.seg_no}. 时间 ${s.time_range || '未给'}｜景别画面：${s.shot || '未给'}｜剧情：${s.plot || '未给'}｜台词：${s.dialogue || '无'}`)
+    .join('\n')
+  return `你是短剧分镜师，任务是把分镜表改写成「AI 视频生成提示词」。
+
+【完整剧情】
+${String(result.plot_full || '').slice(0, 1200) || '（未提供）'}
+
+【人物设定】
+${chars}
+
+【场景设定】
+${scenes}
+
+【重要道具】
+${props}
+
+【台词全集】
+${String(result.dialogue_full || '').slice(0, 900) || '（无）'}
+
+【分镜表，共 ${segs.length} 镜】
+${rows}
+
+写作要求：
+1. 为每一镜写一条中文提示词，只描述画面里发生什么，不写镜头分析、不写解释。
+2. 每条包含：主体（谁，外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
+3. 每条 60～120 字，不要出现「第X镜」「分镜」「提示词」这类词，不要用分号罗列，写成连贯描述。
+4. 若该镜有台词，在提示词结尾写「，人物开口说话：台词内容」，台词不加引号，不要加语气描述。
+5. 时长按台词量与动作量给 4～15 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～12 秒。
+6. 同一角色在不同镜头中的外貌、发型、服装描述必须逐字一致，不能换说法。
+
+只返回 JSON 数组，不要代码块，不要任何解释文字：
+[{"seg_no":1,"duration":5,"prompt":"..."}]
+数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。`
+}
+
+function mergeStoryboardPrompts(segs, arr) {
+  return segs.map((s, i) => {
+    const hit = arr.find((x) => Number(x?.seg_no) === Number(s.seg_no)) || arr[i] || {}
+    const dur = Number(hit.duration)
+    return {
+      seg_no: s.seg_no,
+      time_range: s.time_range || '',
+      shot: s.shot || '',
+      plot: s.plot || '',
+      dialogue: s.dialogue || '',
+      duration: Math.max(4, Math.min(15, Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 5)),
+      prompt: String(hit.prompt || '').trim(),
+    }
+  })
+}
+
+app.get('/api/storyboard_prompts', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const items = readJsonFile(path.join(dir, SB_PROMPTS), [])
+  res.json({ ok: true, items: Array.isArray(items) ? items : [] })
 }))
-app.post('/api/clip/poll', wrap((req, res) => {
-  throw new Error('阶段④视频生成尚未接入')
+
+app.post('/api/storyboard_prompts', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const result = readLatest(dir)
+  const segs = Array.isArray(result.storyboard) ? result.storyboard : []
+  if (!segs.length) throw new Error('还没有分镜数据，请先在第 1 步完成拆解')
+
+  const cfg = cfgFrom(req, { model: String(req.body?.model || '').trim() })
+  if (!cfg.model) throw new Error('缺少剧本模型名')
+  const style = String(req.body?.style || '写实电影感，浅景深，自然光').trim()
+  const onlySeg = Number(req.body?.seg_no) || 0
+
+  const target = onlySeg ? segs.filter((s) => Number(s.seg_no) === onlySeg) : segs
+  if (!target.length) throw new Error('没有这个镜号')
+
+  const out = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system: buildStoryboardSystem(result, target, style) })
+  recordUsage(dir, out.usage)
+
+  const next = mergeStoryboardPrompts(target, parseModelArray(out.text))
+
+  // 单镜重生成：与已有结果合并，不动其他镜头
+  const file = path.join(dir, SB_PROMPTS)
+  const prev = readJsonFile(file, [])
+  let items = next
+  if (onlySeg) {
+    const base = Array.isArray(prev) && prev.length ? prev : mergeStoryboardPrompts(segs, [])
+    items = base.map((it) => next.find((n) => Number(n.seg_no) === Number(it.seg_no)) || it)
+  }
+  fs.writeFileSync(file, JSON.stringify(items, null, 2), 'utf8')
+  res.json({ ok: true, items, usage: out.usage, partial: !!onlySeg })
 }))
+
+app.post('/api/storyboard_prompt_save', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const items = Array.isArray(req.body?.items) ? req.body.items : []
+  if (!items.length) throw new Error('没有要保存的内容')
+  const clean = items.map((it) => ({
+    seg_no: Number(it.seg_no) || 0,
+    time_range: String(it.time_range || ''),
+    shot: String(it.shot || ''),
+    plot: String(it.plot || ''),
+    dialogue: String(it.dialogue || ''),
+    duration: Math.max(4, Math.min(30, Number(it.duration) || 5)),
+    prompt: String(it.prompt || '').trim(),
+  }))
+  fs.writeFileSync(path.join(dir, SB_PROMPTS), JSON.stringify(clean, null, 2), 'utf8')
+  res.json({ ok: true, items: clean })
+}))
+
+// ---------- 阶段六：视频生成（Seedance 异步任务） ----------
+const VIDEO_PRICE_PER_SEC = { '480p': 0.24, '720p': 0.74, '1080p': 1.6, '4k': 3.2 }
+
+// 视频配置：模型名必填；地址与 Key 复用出图那套（同平台），出图没填就回落到剧本那套
+function videoCfgFrom(req) {
+  const cfg = cfgFrom(req, { videoModel: String(req.body?.video_model || '').trim() })
+  if (!cfg.videoModel) throw new Error('缺少视频模型名，例如 doubao-seedance-2-5-260628')
+  return {
+    ...cfg,
+    baseUrl: String(req.body?.image_base_url || '').trim() || cfg.baseUrl,
+    apiKey: String(req.body?.image_api_key || '').trim() || cfg.apiKey,
+  }
+}
+
+const clipsFile = (dir) => path.join(dir, 'clips', 'jobs.json')
+const readJobs = (dir) => readJsonFile(clipsFile(dir), {})
+function writeJobs(dir, jobs) {
+  fs.mkdirSync(path.join(dir, 'clips'), { recursive: true })
+  fs.writeFileSync(clipsFile(dir), JSON.stringify(jobs, null, 2), 'utf8')
+}
+
+// 读本地图片转 data URI，供首帧参考；模型不认时上层会降级
+function localImageDataUri(dir, rel) {
+  const abs = safePath(dir, String(rel))
+  if (!fs.existsSync(abs)) return ''
+  const ext = path.extname(abs).toLowerCase()
+  const mime = ext === '.png' ? 'png' : ext === '.webp' ? 'webp' : 'jpeg'
+  return `data:image/${mime};base64,${fs.readFileSync(abs).toString('base64')}`
+}
+
+async function createVideoTask(cfg, { prompt, ratio, duration, resolution, watermark, generateAudio, frameUri }) {
+  const url = `${String(cfg.baseUrl).replace(/\/$/, '')}/contents/generations/tasks`
+  const content = [{ type: 'text', text: prompt }]
+  if (frameUri) content.push({ type: 'image_url', image_url: { url: frameUri } })
+  const body = {
+    model: cfg.videoModel,
+    content,
+    ratio: ratio || '16:9',
+    duration: Number(duration) || 5,
+    resolution: resolution || '720p',
+    watermark: !!watermark,
+    generate_audio: generateAudio !== false,
+  }
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` }
+  let resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+  let data = await resp.json().catch(() => ({}))
+  let degraded = false
+  // 首帧图不被接受（常见于仅支持文生视频或不允许 data URI）时，退回纯文本重试一次
+  if (!resp.ok && frameUri) {
+    const plain = { ...body, content: [{ type: 'text', text: prompt }] }
+    const retry = await fetch(url, { method: 'POST', headers, body: JSON.stringify(plain) })
+    const retryData = await retry.json().catch(() => ({}))
+    if (retry.ok && retryData?.id) { resp = retry; data = retryData; degraded = true }
+  }
+  if (!resp.ok) throw new Error(data?.error?.message || data?.message || `视频接口返回 ${resp.status}`)
+  if (!data?.id) throw new Error('视频接口未返回任务 ID')
+  return { taskId: data.id, degraded }
+}
+
+app.post('/api/clip/start', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const cfg = videoCfgFrom(req)
+  const segNo = Number(req.body?.seg_no)
+  const prompt = String(req.body?.prompt || '').trim()
+  if (!segNo) throw new Error('缺少镜号')
+  if (!prompt) throw new Error('这一镜还没有提示词，请先生成或填写')
+
+  const ratio = String(req.body?.ratio || '16:9')
+  const resolution = String(req.body?.resolution || '720p').toLowerCase()
+  const duration = Math.max(4, Math.min(30, Number(req.body?.duration) || 5))
+  const firstFrame = String(req.body?.first_frame || '').trim()
+  const frameUri = firstFrame ? localImageDataUri(dir, firstFrame) : ''
+
+  const { taskId, degraded } = await createVideoTask(cfg, {
+    prompt, ratio, duration, resolution,
+    watermark: !!req.body?.watermark,
+    generateAudio: req.body?.generate_audio !== false,
+    frameUri,
+  })
+
+  const jobs = readJobs(dir)
+  jobs[String(segNo)] = {
+    seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration, resolution,
+    createdAt: Date.now(), error: '', file: '', degraded,
+  }
+  writeJobs(dir, jobs)
+  res.json({ ok: true, seg_no: segNo, taskId, degraded })
+}))
+
+// 轮询：把已完成的视频下载到本地（官方视频 URL 24 小时过期，必须落地）
+app.post('/api/clip/poll', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const cfg = videoCfgFrom(req)
+  const jobs = readJobs(dir)
+  const base = `${String(cfg.baseUrl).replace(/\/$/, '')}/contents/generations/tasks`
+  const headers = { Authorization: `Bearer ${cfg.apiKey}` }
+  const active = Object.values(jobs).filter((j) => ['queued', 'running'].includes(j.status)).slice(0, 8)
+
+  for (const job of active) {
+    try {
+      const r = await fetch(`${base}/${job.taskId}`, { headers })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) continue
+      const st = String(d.status || job.status)
+      job.status = st
+      if (st === 'succeeded') {
+        const vu = d?.content?.video_url
+        if (vu) {
+          const vr = await fetch(vu)
+          if (!vr.ok) throw new Error(`下载视频失败 HTTP ${vr.status}`)
+          const file = `seg_${String(job.seg_no).padStart(2, '0')}.mp4`
+          fs.writeFileSync(path.join(dir, 'clips', file), Buffer.from(await vr.arrayBuffer()))
+          job.file = `clips/${file}`
+          job.error = ''
+          const per = VIDEO_PRICE_PER_SEC[job.resolution] || 0.74
+          recordUsage(dir, {
+            type: 'video', model: cfg.videoModel, count: 1,
+            cost: +(per * (Number(job.duration) || 5)).toFixed(4),
+            label: `视频 第 ${job.seg_no} 镜`,
+          })
+        } else {
+          job.status = 'failed'
+          job.error = '任务成功但没有返回视频地址'
+        }
+      } else if (['failed', 'expired', 'cancelled'].includes(st)) {
+        job.error = d?.error?.message || (st === 'expired' ? '任务超时' : '生成失败')
+      }
+    } catch (e) {
+      job.error = e.message
+    }
+  }
+  writeJobs(dir, jobs)
+  const pending = Object.values(jobs).filter((j) => ['queued', 'running'].includes(j.status)).length
+  res.json({ ok: true, jobs, pending })
+}))
+
+app.post('/api/clip/reset', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const segNo = String(Number(req.body?.seg_no) || '')
+  const jobs = readJobs(dir)
+  if (segNo && jobs[segNo]) delete jobs[segNo]
+  writeJobs(dir, jobs)
+  res.json({ ok: true, jobs })
+}))
+
 app.get('/api/clip_video', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
   const target = safePath(dir, path.join('clips', path.basename(String(req.query.name || ''))))
