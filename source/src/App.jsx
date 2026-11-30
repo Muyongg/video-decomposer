@@ -16,6 +16,7 @@ import UploadSection from './components/UploadSection.jsx'
 import DecomposeSection from './components/DecomposeSection.jsx'
 import ResultSection from './components/ResultSection.jsx'
 import { CharacterViews, AssetBlock } from './components/AssetSection.jsx'
+import LocalGallery from './components/LocalGallery.jsx'
 import StoryboardSection from './components/StoryboardSection.jsx'
 import VideoSection from './components/VideoSection.jsx'
 import {
@@ -23,6 +24,7 @@ import {
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
+  listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
 } from './core/api.js'
 import {
@@ -263,6 +265,10 @@ export default function App() {
   const [sceneState, setSceneState] = useState(emptyAsset())
   const [propState, setPropState] = useState(emptyAsset())
   const [assetRatio, setAssetRatio] = useState({ scenes: '16:9', props: '1:1' })
+  // 本地图库：第 3/4/5 步共用，缩略图可拖到角色/场景/道具卡片上
+  const [localRefs, setLocalRefs] = useState([])
+  const [galBusy, setGalBusy] = useState(false)
+  const [assetMeta, setAssetMeta] = useState({ scenes: {}, props: {} })
 
   // 第 6 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
@@ -277,7 +283,6 @@ export default function App() {
   const [clipBusy, setClipBusy] = useState('')
   const [clipPending, setClipPending] = useState(0)
   const [refImages, setRefImages] = useState([])
-  const [refBusy, setRefBusy] = useState(false)
   const [firstFrames, setFirstFrames] = useState({})
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
@@ -767,21 +772,26 @@ export default function App() {
     if (active >= 5 && !sbItems.length) loadSb()
   }, [active, sbItems.length, loadSb])
 
-  // 进入第 7 步时拉一次可用首帧参考图
-  useEffect(() => {
-    if (active !== 6 || refImages.length) return
-    getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
-  }, [active, refImages.length])
-
-  const refreshRefImages = async () => {
-    try { const d = await getRefImages(); setRefImages(d.images || []) } catch { /* 静默 */ }
+  // ---------- 本地图库 & 参考图指派（第 3/4/5 步） ----------
+  const refreshLocalRefs = async () => {
+    try { const d = await listLocalRefs(); setLocalRefs(d.images || []) } catch { /* 静默 */ }
   }
 
-  // 上传本地图片当首帧参考：逐张转 dataURL 交给后端落盘
-  const handleUploadRef = async (fileList) => {
+  useEffect(() => { refreshLocalRefs() }, [])
+
+  // 刷新后把上一次的拆解结果读回来，第 3/4 步才有槽位可以拖图
+  useEffect(() => {
+    if (result) return
+    getLatest().then((d) => {
+      const r = d?.result
+      if (r && (r.characters?.length || r.scenes?.length || r.props?.length)) setResult(r)
+    }).catch(() => { /* 静默 */ })
+  }, [])
+
+  const handleGalleryUpload = async (fileList) => {
     const files = Array.from(fileList || []).filter((f) => /^image\/(png|jpe?g|webp)$/i.test(f.type))
-    if (!files.length) { setVideoState({ msg: '只支持 png / jpg / webp 图片', kind: 'err' }); return }
-    setRefBusy(true)
+    if (!files.length) { notify('只支持 png / jpg / webp 图片', 'error'); return }
+    setGalBusy(true)
     let okN = 0
     let errMsg = ''
     for (const f of files) {
@@ -797,26 +807,102 @@ export default function App() {
         okN += 1
       } catch (e) { errMsg = e.message }
     }
-    await refreshRefImages()
-    setRefBusy(false)
-    setVideoState(okN
-      ? { msg: `已添加 ${okN} 张本地参考图，可在每镜「首帧参考」里选${errMsg ? `；${errMsg}` : ''}`, kind: errMsg ? 'err' : 'ok' }
-      : { msg: `上传失败：${errMsg}`, kind: 'err' })
+    await refreshLocalRefs()
+    setGalBusy(false)
+    notify(okN ? `已添加 ${okN} 张图到本地图库${errMsg ? `；${errMsg}` : ''}` : `上传失败：${errMsg}`, okN ? 'success' : 'error')
   }
 
-  const handleDeleteRef = async (relPath) => {
+  const handleGalleryDelete = async (relPath) => {
+    try { await deleteLocalRef(relPath); await refreshLocalRefs() } catch (e) { notify(`删除失败：${e.message}`, 'error') }
+  }
+
+  // 直接点空白槽位选图：上传 + 指派一步完成
+  const handleUploadToSlot = async (kind, id, file) => {
     try {
-      await deleteLocalRef(relPath)
-      setFirstFrames((m) => {
-        const next = { ...m }
-        for (const k of Object.keys(next)) if (next[k] === relPath) delete next[k]
-        return next
+      if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) throw new Error('只支持 png / jpg / webp')
+      if (file.size > 12 * 1024 * 1024) throw new Error('图片超过 12MB')
+      setGalBusy(true)
+      const data = await new Promise((resolve, reject) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result || ''))
+        r.onerror = () => reject(new Error('读取失败'))
+        r.readAsDataURL(file)
       })
-      await refreshRefImages()
-      setVideoState({ msg: '已删除这张本地参考图', kind: 'ok' })
+      const d = await uploadLocalRef({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 40), data })
+      await refreshLocalRefs()
+      await assignRef({ kind, id, path: d.image.path })
+      if (kind === 'characters') { await reloadCharViews(); markDone(2) } else {
+        await reloadAssets(kind)
+        markDone(kind === 'scenes' ? 3 : 4)
+      }
+      setRefImages([])
+      notify(`已把 ${file.name} 放到 ${id}`)
     } catch (e) {
-      setVideoState({ msg: `删除失败：${e.message}`, kind: 'err' })
+      notify(`上传失败：${e.message}`, 'error')
+    } finally {
+      setGalBusy(false)
     }
+  }
+
+  const reloadCharViews = async () => {
+    const d = await listCharacters().catch(() => ({ characters: [] }))
+    const cs = d.characters || []
+    setCharacters(cs)
+    setCharViews(viewsFromStored(cs))
+  }
+
+  const reloadAssets = async (kind) => {
+    const d = await getAssets(kind).catch(() => ({ items: {} }))
+    const imgs = {}
+    const meta = {}
+    for (const [id, v] of Object.entries(d.items || {})) {
+      imgs[id] = resolveImg(v.path)
+      meta[id] = { source: v.source, name: v.name || '' }
+    }
+    if (kind === 'scenes') {
+      setSceneState((s) => ({ ...s, images: imgs }))
+      setAssetMeta((m) => ({ ...m, scenes: meta }))
+    } else {
+      setPropState((s) => ({ ...s, images: imgs }))
+      setAssetMeta((m) => ({ ...m, props: meta }))
+    }
+  }
+
+  const handleAssign = async (kind, id, path) => {
+    try {
+      await assignRef({ kind, id, path })
+      if (kind === 'characters') { await reloadCharViews(); markDone(2) } else {
+        await reloadAssets(kind)
+        markDone(kind === 'scenes' ? 3 : 4)
+      }
+      setRefImages([]) // 让第 7 步重新拉一次，新指派的图立刻可选
+      notify(`已把这张本地图指派给 ${id}`)
+    } catch (e) { notify(`指派失败：${e.message}`, 'error') }
+  }
+
+  const handleClearAssign = async (kind, id) => {
+    try {
+      await clearAssignedRef(kind, id)
+      if (kind === 'characters') await reloadCharViews(); else await reloadAssets(kind)
+      setRefImages([])
+      notify('已改回 AI 生成的图')
+    } catch (e) { notify(`撤销失败：${e.message}`, 'error') }
+  }
+
+  // 进入第 3/4 步时，把已生成的和已被本地图覆盖的资产读回来
+  useEffect(() => {
+    if (active === 3) reloadAssets('scenes')
+    if (active === 4) reloadAssets('props')
+  }, [active])
+
+  // 进入第 7 步时拉一次可用首帧参考图
+  useEffect(() => {
+    if (active !== 6 || refImages.length) return
+    getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
+  }, [active, refImages.length])
+
+  const refreshRefImages = async () => {
+    try { const d = await getRefImages(); setRefImages(d.images || []) } catch { /* 静默 */ }
   }
 
   // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
@@ -945,15 +1031,47 @@ export default function App() {
           onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
           onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta} />
       case 2:
-        return <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
-          onGenOne={handleCharViews} onGenAll={handleGenAllChars}
-          busy={busy} busyId={charBusyId} state={charState} generated={charViews} />
+        return (
+          <>
+            <LocalGallery images={localRefs} busy={galBusy}
+              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+              hint="拖一张定妆照到下面某个角色卡片上，就用它替代 AI 三视图（原图保留，可随时切回）" />
+            <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
+              onGenOne={handleCharViews} onGenAll={handleGenAllChars}
+              busy={busy} busyId={charBusyId} state={charState} generated={charViews}
+              onDropRef={(id, path) => handleAssign('characters', id, path)}
+              onClearRef={(id) => handleClearAssign('characters', id)}
+              onUploadTo={(id, f) => handleUploadToSlot('characters', id, f)} />
+          </>
+        )
       case 3:
-        return <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
-          ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
+        return (
+          <>
+            <LocalGallery images={localRefs} busy={galBusy}
+              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+              hint="拖一张场景图到下面某个场景槽位上，就用它替代 AI 生成的图（原图保留）" />
+            <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
+              items={result?.scenes} meta={assetMeta.scenes}
+              onDropRef={(id, path) => handleAssign('scenes', id, path)}
+              onClearRef={(id) => handleClearAssign('scenes', id)}
+              onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}
+              ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
+          </>
+        )
       case 4:
-        return <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
-          ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+        return (
+          <>
+            <LocalGallery images={localRefs} busy={galBusy}
+              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+              hint="拖一张道具图到下面某个道具槽位上，就用它替代 AI 生成的图（原图保留）" />
+            <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
+              items={result?.props} meta={assetMeta.props}
+              onDropRef={(id, path) => handleAssign('props', id, path)}
+              onClearRef={(id) => handleClearAssign('props', id)}
+              onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
+              ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+          </>
+        )
       case 5:
         return <StoryboardSection
           items={sbItems} style={sbStyle} setStyle={setSbStyle}
@@ -969,7 +1087,6 @@ export default function App() {
           busy={clipBusy} pending={clipPending}
           refImages={refImages} firstFrames={firstFrames}
           onPickFrame={(seg, path) => setFirstFrames((m) => ({ ...m, [String(seg)]: path }))}
-          onUploadRef={handleUploadRef} onDeleteRef={handleDeleteRef} refBusy={refBusy}
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />

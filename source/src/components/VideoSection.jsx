@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
   ListSubheader,
@@ -7,12 +7,11 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import MovieIcon from '@mui/icons-material/Movie'
 import DownloadIcon from '@mui/icons-material/Download'
 import ReplayIcon from '@mui/icons-material/Replay'
-import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIDEO_RATIOS, VIDEO_RESOLUTIONS } from '../core/constants.js'
 
 // 首帧参考的分组顺序：先本会话生成的，再本地上传的
-const REF_KINDS = ['场景', '人物', '本地']
+const REF_KINDS = ['场景', '人物']
 
 const STATUS = {
   queued: { text: '排队中', color: 'default' },
@@ -126,12 +125,10 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
-  refImages, firstFrames, onPickFrame, onUploadRef, onDeleteRef, refBusy,
+  refImages, firstFrames, onPickFrame,
 }) {
   const list = Array.isArray(items) ? items : []
-  const fileRef = useRef(null)
   const refList = Array.isArray(refImages) ? refImages : []
-  const localRefs = refList.filter((r) => r.kind === '本地')
   const withPrompt = list.filter((x) => String(x.prompt || '').trim())
   const doneCount = list.filter((x) => jobs?.[String(x.seg_no)]?.status === 'succeeded').length
   const todo = withPrompt.filter((x) => {
@@ -144,7 +141,7 @@ export default function VideoSection({
       <StepTitle num="7">视频生成</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         按镜头逐条生成 mp4。排队和生成需要时间（一条通常 1～3 分钟），可以离开这个页面，回来会接着查进度。
-        每镜可以挂一张场景图、人物定妆图，或你自己电脑里的图片当首帧；不挂就是纯文字生成。
+        每镜可以挂一张场景图或人物定妆图当首帧（第 3/4/5 步拖进去的本地图也会出现在这里）；不挂就是纯文字生成。
       </Typography>
 
       {!withPrompt.length ? (
@@ -184,26 +181,6 @@ export default function VideoSection({
               onClick={onStartAll} disabled={!!busy || !ready || !todo.length} sx={{ flex: 'none' }}>
               {pending ? `生成中（${pending} 条）` : `生成剩余 ${todo.length} 镜`}
             </Button>
-          </Box>
-
-          <Box className="local-ref-bar">
-            <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>本地参考图</Typography>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden
-              onChange={(e) => { onUploadRef(e.target.files); e.target.value = '' }} />
-            <Button size="small" variant="outlined" startIcon={<AddPhotoAlternateIcon sx={{ fontSize: 16 }} />}
-              disabled={refBusy} onClick={() => fileRef.current?.click()} sx={{ flex: 'none' }}>
-              {refBusy ? '上传中…' : '上传本地图片'}
-            </Button>
-            {localRefs.map((r) => (
-              <Chip key={r.path} size="small" variant="outlined" sx={{ height: 24, fontSize: 11.5 }}
-                label={String(r.label || '').replace(/^本地\s*·\s*/, '')}
-                onDelete={() => onDeleteRef(r.path)} />
-            ))}
-            {!localRefs.length && (
-              <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
-                从电脑选人物图或场景图，上传后可在每镜「首帧参考」里选；支持 png / jpg / webp，单张 ≤ 12MB
-              </Typography>
-            )}
           </Box>
 
           {pending > 0 && (

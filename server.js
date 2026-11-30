@@ -47,6 +47,12 @@ function safePath(dir, name) {
   return target
 }
 
+// 文件名安全化：保留中文与字母数字，只把路径分隔符等非法字符换掉
+function safeFileId(id, fallback = 'item') {
+  const s = String(id ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').trim().slice(0, 60)
+  return s || fallback
+}
+
 const wrap = (fn) => (req, res) => Promise.resolve()
   .then(() => fn(req, res))
   .catch((e) => {
@@ -421,6 +427,13 @@ app.get('/api/result', wrap((req, res) => {
 
 app.get('/api/characters', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
+  const ov = readOverrides(dir)
+  // 被指派了本地图的角色，额外挂一个「本地图」视图，UI 直接显示出来
+  const withLocal = (list) => list.map((c) => {
+    const o = ov[ovKey('characters', String(c.char_id || ''))]
+    if (!o) return c
+    return { ...c, local: o.path, localName: o.name || '', views: { ...(c.views || {}), 本地图: o.path } }
+  })
   const latest = path.join(dir, 'latest.json')
   let result = {}
   if (fs.existsSync(latest)) {
@@ -435,10 +448,10 @@ app.get('/api/characters', wrap((req, res) => {
         const base = (result.characters || []).find((y) => y.char_id === x.char_id) || {}
         return { ...base, ...x }
       })
-      return res.json({ ok: true, characters: merged })
+      return res.json({ ok: true, characters: withLocal(merged) })
     } catch { /* ignore */ }
   }
-  res.json({ ok: true, characters: Array.isArray(result.characters) ? result.characters : [] })
+  res.json({ ok: true, characters: withLocal(Array.isArray(result.characters) ? result.characters : []) })
 }))
 
 app.get('/api/storyboard', wrap((req, res) => {
@@ -456,6 +469,12 @@ const readLatest = (dir) => {
   if (!fs.existsSync(p)) return {}
   try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return {} }
 }
+
+// 刷新页面后把上一次的拆解结果读回来，场景/道具/角色列表不至于整片空掉
+app.get('/api/latest', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  res.json({ ok: true, result: readLatest(dir) })
+}))
 
 // ---------- 阶段三A：人物三视图（单张 16:9 设定图） ----------
 // 规范：左侧 1/3 面部特写 + 右侧 2/3 正面/侧面/背面全身，纯白背景、严格等比对齐
@@ -570,7 +589,8 @@ for (const kind of ['scenes', 'props']) {
     const items = {}
     for (const id of ids) {
       const buf = await genImage(cfg, { prompt: prompts[id], ratio })
-      const file = `${String(id).replace(/[^\w\-]/g, '_')}.png`
+      // 道具常常只有中文名，文件名必须保留中文，否则会互相覆盖成 ___.png
+      const file = `${String(id).replace(/[^\w\-\u4e00-\u9fa5]/g, '_')}.png`
       fs.writeFileSync(path.join(outDir, file), buf)
       items[id] = `${kind}/${file}`
     }
@@ -618,6 +638,8 @@ app.get('/api/ref_images', wrap((req, res) => {
     if (id) charName[id] = String(c.name || '').trim()
   }
   const images = []
+  const ov = readOverrides(dir)
+  const used = new Set()
 
   const sDir = path.join(dir, 'scenes')
   if (fs.existsSync(sDir)) {
@@ -625,33 +647,44 @@ app.get('/api/ref_images', wrap((req, res) => {
       if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
       const id = f.replace(/\.\w+$/, '')
       const desc = scDesc[id] || ''
-      images.push({
-        path: `scenes/${f}`, kind: '场景', id,
-        label: `场景 ${id}${desc ? ' · ' + desc.slice(0, 14) : ''}`,
-      })
+      const o = ov[ovKey('scenes', id)]
+      if (o) {
+        used.add(ovKey('scenes', id))
+        images.push({ path: o.path, kind: '场景', id, label: `场景 ${id} · 本地图${desc ? ' · ' + desc.slice(0, 10) : ''}` })
+      } else {
+        images.push({
+          path: `scenes/${f}`, kind: '场景', id,
+          label: `场景 ${id}${desc ? ' · ' + desc.slice(0, 14) : ''}`,
+        })
+      }
     }
   }
 
   const cDir = path.join(dir, 'characters')
   if (fs.existsSync(cDir)) {
     for (const d of fs.readdirSync(cDir).sort()) {
-      if (!fs.existsSync(path.join(cDir, d, 'sheet.png'))) continue
+      const hasSheet = fs.existsSync(path.join(cDir, d, 'sheet.png'))
+      const o = ov[ovKey('characters', d)]
+      if (!hasSheet && !o) continue
       const nm = charName[d] || ''
-      images.push({
-        path: `characters/${d}/sheet.png`, kind: '人物', id: d,
-        label: `人物 ${nm || d} 定妆`,
-      })
+      if (o) {
+        used.add(ovKey('characters', d))
+        images.push({ path: o.path, kind: '人物', id: d, label: `人物 ${nm || d} 定妆 · 本地图` })
+      } else {
+        images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, label: `人物 ${nm || d} 定妆` })
+      }
     }
   }
 
-  const lDir = path.join(dir, LOCAL_REF_DIR)
-  for (const it of readLocalRefMeta(dir)) {
-    const f = String(it.file || '')
-    if (!f || !fs.existsSync(path.join(lDir, f))) continue
-    images.push({
-      path: `${LOCAL_REF_DIR}/${f}`, kind: '本地', id: f,
-      label: `本地 · ${String(it.name || f).slice(0, 20)}`,
-    })
+  // 只指派了本地图、还没有 AI 生成图的，也要出现在列表里
+  for (const [k, v] of Object.entries(ov)) {
+    if (used.has(k)) continue
+    const [kd, id] = k.split(':')
+    if (kd === 'scenes') {
+      images.push({ path: v.path, kind: '场景', id, label: `场景 ${id} · 本地图` })
+    } else if (kd === 'characters') {
+      images.push({ path: v.path, kind: '人物', id, label: `人物 ${charName[id] || id} 定妆 · 本地图` })
+    }
   }
 
   res.json({ ok: true, images })
@@ -695,6 +728,111 @@ app.delete('/api/local_ref', wrap((req, res) => {
   if (fs.existsSync(abs)) fs.unlinkSync(abs)
   writeLocalRefMeta(dir, readLocalRefMeta(dir).filter((x) => x.file !== base))
   res.json({ ok: true })
+}))
+
+// ---------- 参考图覆盖：把本地图指派给某个角色/场景/道具，优先于 AI 生成的图 ----------
+const OVERRIDE_DIR = 'overrides'
+const OVERRIDE_META = 'overrides.json'
+const REF_KINDS_ALLOWED = ['characters', 'scenes', 'props']
+
+function readOverrides(dir) {
+  const o = readJsonFile(path.join(dir, OVERRIDE_META), {})
+  return o && typeof o === 'object' && !Array.isArray(o) ? o : {}
+}
+
+function writeOverrides(dir, o) {
+  fs.writeFileSync(path.join(dir, OVERRIDE_META), JSON.stringify(o, null, 2), 'utf8')
+}
+
+const ovKey = (kind, id) => `${kind}:${id}`
+
+// 角色/场景/道具的编号：保留中文，去掉会破坏路径和键名的字符
+function safeId(raw) {
+  return String(raw || '').replace(/[^\w\-\u4e00-\u9fa5]/g, '_').slice(0, 80)
+}
+
+// 本地图库：本会话上传过的所有图（第 3/4/5 步共用）
+app.get('/api/local_refs', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const ld = path.join(dir, LOCAL_REF_DIR)
+  const images = []
+  for (const it of readLocalRefMeta(dir)) {
+    const f = String(it.file || '')
+    if (!f || !fs.existsSync(path.join(ld, f))) continue
+    images.push({ path: `${LOCAL_REF_DIR}/${f}`, name: String(it.name || f), at: it.at || '' })
+  }
+  res.json({ ok: true, images })
+}))
+
+// 把一张本地图指派给某个角色/场景/道具：复制到 overrides/，不覆盖 AI 原图
+app.post('/api/assign_ref', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const kind = String(req.body?.kind || '')
+  const id = safeId(req.body?.id)
+  const src = String(req.body?.path || '')
+  if (!REF_KINDS_ALLOWED.includes(kind)) throw new Error('kind 参数无效')
+  if (!id) throw new Error('缺少角色/场景/道具编号')
+  const base = path.basename(src)
+  if (!base || base !== src.replace(/^localrefs\//, '')) throw new Error('只能指派图库里的图')
+  const srcAbs = path.join(dir, LOCAL_REF_DIR, base)
+  if (!fs.existsSync(srcAbs)) throw new Error('这张图已经不在图库里了')
+
+  const ext = (path.extname(base) || '.png').toLowerCase()
+  const outDir = path.join(dir, OVERRIDE_DIR, kind)
+  fs.mkdirSync(outDir, { recursive: true })
+  // 同一编号只留一张，换图时清掉旧扩展名
+  for (const f of fs.readdirSync(outDir)) {
+    if (f.replace(/\.\w+$/, '') === id) fs.unlinkSync(path.join(outDir, f))
+  }
+  fs.writeFileSync(path.join(outDir, `${id}${ext}`), fs.readFileSync(srcAbs))
+
+  const meta = readLocalRefMeta(dir).find((x) => x.file === base) || {}
+  const rel = `${OVERRIDE_DIR}/${kind}/${id}${ext}`
+  const ov = readOverrides(dir)
+  ov[ovKey(kind, id)] = { path: rel, name: String(meta.name || base), at: new Date().toISOString() }
+  writeOverrides(dir, ov)
+  res.json({ ok: true, item: { kind, id, path: rel, name: ov[ovKey(kind, id)].name } })
+}))
+
+// 撤销指派，回到 AI 生成的图
+app.delete('/api/assign_ref', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const kind = String(req.body?.kind || req.query?.kind || '')
+  const id = safeId(req.body?.id || req.query?.id)
+  if (!REF_KINDS_ALLOWED.includes(kind) || !id) throw new Error('参数无效')
+  const outDir = path.join(dir, OVERRIDE_DIR, kind)
+  if (fs.existsSync(outDir)) {
+    for (const f of fs.readdirSync(outDir)) {
+      if (f.replace(/\.\w+$/, '') === id) fs.unlinkSync(path.join(outDir, f))
+    }
+  }
+  const ov = readOverrides(dir)
+  delete ov[ovKey(kind, id)]
+  writeOverrides(dir, ov)
+  res.json({ ok: true })
+}))
+
+// 场景/道具的资产列表：已生成的 + 被本地图覆盖的（本地图优先）
+app.get('/api/assets', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const kind = String(req.query.kind || '')
+  if (!['scenes', 'props'].includes(kind)) throw new Error('kind 参数无效')
+  const items = {}
+  const kd = path.join(dir, kind)
+  if (fs.existsSync(kd)) {
+    for (const f of fs.readdirSync(kd).sort()) {
+      if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
+      const id = f.replace(/\.\w+$/, '')
+      items[id] = { path: `${kind}/${f}`, source: 'gen' }
+    }
+  }
+  const ov = readOverrides(dir)
+  for (const [k, v] of Object.entries(ov)) {
+    const [kdName, id] = k.split(':')
+    if (kdName !== kind) continue
+    items[id] = { path: v.path, source: 'local', name: v.name || '', at: v.at || '' }
+  }
+  res.json({ ok: true, items })
 }))
 
 // 本会话的费用统计（只统计该会话自己的调用，按标签页隔离）

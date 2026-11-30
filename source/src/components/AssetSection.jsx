@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
@@ -10,12 +10,42 @@ import CloseIcon from '@mui/icons-material/Close'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
+import UploadFileIcon from '@mui/icons-material/UploadFile'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIEW_NAMES, SIZE_OPTIONS, aspectOf } from '../core/constants.js'
 import { saveImage, saveImages } from '../core/download.js'
 
 const pad = (i) => String(i + 1).padStart(2, '0')
 const showName = (key) => VIEW_NAMES[key] || key
+
+// 可接收图库缩略图拖放的容器
+function DropBox({ onDrop, sx, className = '', children, onClick, style }) {
+  const [over, setOver] = useState(false)
+  return (
+    <Box
+      className={`${className} ${over ? 'drop-on' : ''}`.trim()}
+      onClick={onClick}
+      style={style}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('text/local-ref')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        if (!over) setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        const p = e.dataTransfer.getData('text/local-ref')
+        setOver(false)
+        if (!p) return
+        e.preventDefault()
+        onDrop(p)
+      }}
+      sx={sx}
+    >
+      {children}
+    </Box>
+  )
+}
 
 function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
   const [sel, setSel] = useState([])
@@ -178,8 +208,12 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
   )
 }
 
-export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {} }) {
+export function CharacterViews({
+  characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {},
+  onDropRef, onClearRef, onUploadTo,
+}) {
   const [promptOpen, setPromptOpen] = useState(false)
+  const fileRef = useRef(null)
   const idOf = (c, i) => c.char_id || String(i)
   const nameOf = (c, i) => c?.name || `角色 ${i + 1}`
   const list = characters.map((c, i) => ({ id: idOf(c, i), name: nameOf(c, i) }))
@@ -196,7 +230,17 @@ export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenA
       <StepTitle num="3">人物三视图 · 一张图锁死长相穿搭</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         每个角色出一张 16:9 设定图：左边 1/3 是面部特写，右边 2/3 依次是正面、侧面、背面全身站姿，纯白背景、三个视角严格等比对齐。
+        已经有定妆照的，把本地图库里的图直接拖到角色卡片上，或用下面的「上传本地图」按钮。
       </Typography>
+
+      {onUploadTo && (
+        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f && charId) onUploadTo(charId, f)
+          }} />
+      )}
 
       {!characters.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
@@ -221,8 +265,10 @@ export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenA
               const on = x.id === charId
               const done = doneIds.includes(x.id)
               const working = busy && busyId === x.id
+              const hasLocal = !!generated[x.id]?.images?.['本地图']
               return (
-                <Box key={x.id} onClick={() => !busy && setCharId(x.id)}
+                <DropBox key={x.id} onDrop={(path) => onDropRef?.(x.id, path)}
+                  onClick={() => !busy && setCharId(x.id)}
                   className="role-card fade-in"
                   style={{ animationDelay: `${list.findIndex((y) => y.id === x.id) * 50}ms` }}
                   sx={{
@@ -238,10 +284,10 @@ export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenA
                     <Box className={working ? 'dot-working' : ''} sx={{ width: 5, height: 5, borderRadius: '50%',
                       bgcolor: working ? '#f59e0b' : done ? '#10b981' : '#cbd5e1' }} />
                     <Typography sx={{ fontSize: 10.5, color: working ? '#b45309' : done ? '#047857' : '#94a3b8' }}>
-                      {working ? '生成中…' : done ? `已出图 ${Object.keys(generated[x.id].images).length} 张` : '未出图'}
+                      {working ? '生成中…' : hasLocal ? '用本地图' : done ? `已出图 ${Object.keys(generated[x.id].images).length} 张` : '未出图'}
                     </Typography>
                   </Box>
-                </Box>
+                </DropBox>
               )
             })}
           </Box>
@@ -255,9 +301,27 @@ export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenA
               onClick={() => onGenAll(remain.map((x) => x.id))} sx={{ minWidth: 180 }}>
               {!remain.length ? '全部人物已出图' : `生成剩下 ${remain.length} 个角色`}
             </Button>
+            {onUploadTo && (
+              <Button variant="outlined" color="info" disabled={busy || !charId} className="btn-lift"
+                startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()} sx={{ minWidth: 160 }}>
+                上传 {curName || '该角色'} 的本地图
+              </Button>
+            )}
           </Box>
 
           <Msg text={state.msg} kind={state.kind} />
+
+          {cur?.images?.['本地图'] && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5, p: 1.25, borderRadius: 2,
+              bgcolor: '#f0f9ff', border: '1px solid #bae6fd' }}>
+              <Typography sx={{ fontSize: 12, color: '#0369a1', flex: 1 }}>
+                {curName} 当前用的是你上传的本地图，AI 三视图仍保留在下面。
+              </Typography>
+              <Button size="small" variant="outlined" sx={{ flex: 'none' }} onClick={() => onClearRef?.(charId)}>
+                改回 AI 图
+              </Button>
+            </Box>
+          )}
 
           {cur?.fixedDesc && (
             <Box sx={{ mt: 1.5, p: 1.5, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2, fontSize: 12 }}>
@@ -307,20 +371,42 @@ export function CharacterViews({ characters, charId, setCharId, onGenOne, onGenA
   )
 }
 
-export function AssetBlock({ kind, onGenViews, busy, state, ratio = '16:9', onRatio }) {
+// 场景 / 道具：每个条目一个槽位，可以生成、也可以把本地图拖进来
+export function AssetBlock({
+  kind, items, meta = {}, state, busy, onGenViews, ratio = '16:9', onRatio,
+  onDropRef, onClearRef, onUploadTo,
+}) {
   const isScene = kind === 'scenes'
   const label = isScene ? '场景' : '道具'
   const opt = SIZE_OPTIONS.find((x) => x.key === ratio) || SIZE_OPTIONS[0]
+  const aspect = aspectOf(state.ratio || ratio)
+  const images = state.images || {}
+  // 槽位 id 必须和后端生成资产时的 key 完全一致（场景看 scene_id，道具看名字）
+  const fromItems = (Array.isArray(items) ? items : []).map((it, i) => ({
+    id: String(it.scene_id || it.prop_id || it.name || `${isScene ? 'S' : 'P'}${String(i + 1).padStart(2, '0')}`),
+    desc: String(it.description || it.name || ''),
+  }))
+  // 刷新页面后拆解结果可能没了，但磁盘上的图还在，用图上的编号兜底，别让槽位整片消失
+  const slots = fromItems.length
+    ? fromItems
+    : Object.keys(images).map((id) => ({ id, desc: meta[id]?.name || '' }))
+  const doneCount = slots.filter((x) => images[x.id]).length
+  const localCount = slots.filter((x) => meta[x.id]?.source === 'local').length
+  const [zoom, setZoom] = useState('')
+  const fileRef = useRef(null)
+  const pendingId = useRef('')
+
+  const pickFor = (id) => { pendingId.current = id; fileRef.current?.click() }
+
   return (
     <Box>
       <StepTitle num={isScene ? '4' : '5'}>{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         {isScene
-          ? '自动先生成提示词，再生成空场景概念图（无人物）。默认 16:9 横屏，也能切成竖屏给竖屏短剧用。'
-          : '自动先生成提示词，再生成单件道具特写。默认 1:1 方形，白底便于抠图。'}
+          ? '把本地图库里的图拖到下面某个场景槽位上，就能替代 AI 生成的图；空白槽位也可以直接点一下选图上传。'
+          : '把本地图库里的图拖到下面某个道具槽位上，就能替代 AI 生成的图；空白槽位也可以直接点一下选图上传。'}
       </Typography>
 
-      {/* 尺寸选择 */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
         <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>出图尺寸</Typography>
         <ToggleButtonGroup size="small" exclusive value={ratio}
@@ -331,20 +417,102 @@ export function AssetBlock({ kind, onGenViews, busy, state, ratio = '16:9', onRa
           ))}
         </ToggleButtonGroup>
         <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>{opt.hint}</Typography>
+        <Box sx={{ flex: 1 }} />
+        <Chip size="small" variant="outlined"
+          label={`已就绪 ${doneCount} / ${slots.length || 0}`}
+          color={slots.length && doneCount === slots.length ? 'success' : 'default'}
+          sx={{ height: 24, fontSize: 11.5 }} />
+        {localCount > 0 && (
+          <Chip size="small" color="info" variant="outlined" label={`其中本地图 ${localCount}`}
+            sx={{ height: 24, fontSize: 11.5 }} />
+        )}
+        <Button variant="contained" onClick={() => onGenViews(ratio)} disabled={busy} className="btn-lift"
+          startIcon={<AutoAwesomeIcon />} sx={{ flex: 'none' }}>
+          {busy ? `正在生成${label}参考图…` : `生成全部${label}图（${opt.label}）`}
+        </Button>
       </Box>
 
-      <Button variant="contained" onClick={() => onGenViews(ratio)} disabled={busy} className="btn-lift"
-        startIcon={<AutoAwesomeIcon />} fullWidth>
-        {busy ? `正在生成${label}参考图…` : `生成${label}参考图（${opt.label}）`}
-      </Button>
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f && pendingId.current) onUploadTo?.(pendingId.current, f)
+          pendingId.current = ''
+        }} />
+
       <Msg text={state.msg} kind={state.kind} />
-      {!state.images && (
+
+      {!slots.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
           <ImageIcon className="floaty" sx={{ fontSize: 36, color: '#cbd5e1', mb: 1 }} />
-          <Typography className="hint-text">点上方按钮一键生成，无需手动写提示词</Typography>
+          <Typography className="hint-text">还没有{label}数据，先在第 1 步完成拆解</Typography>
+        </Box>
+      ) : (
+        <Box sx={{ display: 'grid', gap: 1.5, mt: 1.5,
+          gridTemplateColumns: isScene ? 'repeat(auto-fill, minmax(240px,1fr))' : 'repeat(auto-fill, minmax(160px,1fr))' }}>
+          {slots.map((s, i) => {
+            const url = images[s.id]
+            const isLocal = meta[s.id]?.source === 'local'
+            return (
+              <DropBox key={s.id} onDrop={(path) => onDropRef?.(s.id, path)}
+                className="fade-up drop-slot"
+                style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}
+                sx={{
+                  border: '1px solid', borderColor: isLocal ? '#7dd3fc' : url ? '#e6ebf2' : '#dbe3ee',
+                  borderRadius: 2, overflow: 'hidden', bgcolor: '#fff', position: 'relative',
+                }}>
+                {url ? (
+                  <Box component="img" src={url} alt={s.id} onClick={() => setZoom(url)}
+                    sx={{ width: '100%', aspectRatio: aspect, objectFit: isScene ? 'cover' : 'contain',
+                      bgcolor: isScene ? 'transparent' : '#fff', display: 'block', cursor: 'zoom-in' }} />
+                ) : (
+                  <Box onClick={() => pickFor(s.id)}
+                    sx={{ aspectRatio: aspect, display: 'grid', placeItems: 'center', cursor: 'pointer',
+                      bgcolor: '#fafcff', color: '#94a3b8', fontSize: 12, textAlign: 'center', lineHeight: 1.8 }}>
+                    <Box>
+                      <ImageIcon sx={{ fontSize: 26, color: '#cbd5e1' }} />
+                      <Box>拖图到这里</Box>
+                      <Box sx={{ fontSize: 11 }}>或点一下选本地图片</Box>
+                    </Box>
+                  </Box>
+                )}
+
+                {isLocal && (
+                  <Chip size="small" color="info" label="本地图"
+                    sx={{ position: 'absolute', top: 6, left: 6, height: 20, fontSize: 10.5 }} />
+                )}
+
+                <Box sx={{ px: 0.9, py: 0.6, borderTop: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography sx={{ fontSize: 11, color: '#475569', fontWeight: 600, flex: 'none' }}>{s.id}</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1, minWidth: 0, overflow: 'hidden',
+                    textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.desc}</Typography>
+                  {isLocal && (
+                    <Button size="small" onClick={() => onClearRef?.(s.id)}
+                      sx={{ minWidth: 0, px: 0.5, py: 0, fontSize: 10.5, flex: 'none' }}>改回</Button>
+                  )}
+                  {url && (
+                    <Tooltip title="保存这张">
+                      <IconButton size="small" sx={{ p: 0.25, flex: 'none' }}
+                        onClick={() => saveImage(url, `${label}参考图-${s.id}`)}>
+                        <DownloadIcon sx={{ fontSize: 14 }} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                </Box>
+              </DropBox>
+            )
+          })}
         </Box>
       )}
-      <ImageCells images={state.images} prefix={`${label}参考图`} aspect={aspectOf(state.ratio || ratio)} />
+
+      <Dialog open={!!zoom} onClose={() => setZoom('')} maxWidth="lg"
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3, bgcolor: '#0f172a' } }}>
+        {zoom && (
+          <Box sx={{ p: 1, display: 'grid', placeItems: 'center' }}>
+            <Box component="img" src={zoom} sx={{ maxWidth: '100%', maxHeight: '76vh', objectFit: 'contain', borderRadius: 1 }} />
+          </Box>
+        )}
+      </Dialog>
     </Box>
   )
 }

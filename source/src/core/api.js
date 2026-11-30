@@ -59,8 +59,20 @@ export const deleteLocalRef = (relPath) => api('/api/local_ref', {
   body: JSON.stringify({ path: relPath }),
 })
 
+// 本地图库（第 3/4/5 步共用，可拖到角色/场景/道具卡片上）
+export const listLocalRefs = () => api('/api/local_refs')
+
+// 把图库里的图指派给某个角色/场景/道具；指派后优先于 AI 生成的图
+export const assignRef = (payload) => post('/api/assign_ref', payload)
+export const clearAssignedRef = (kind, id) => api(
+  `/api/assign_ref?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`,
+  { method: 'DELETE' },
+)
+export const getAssets = (kind) => api(`/api/assets?kind=${encodeURIComponent(kind)}`)
+
 // 阶段二：拆解
 export const decompose = (payload) => post('/api/decompose', payload)
+export const getLatest = () => api('/api/latest')
 export const listCharacters = () => api('/api/characters')
 export const getResultText = (name) => api(`/api/result?name=${encodeURIComponent(name)}&sid=${SID}`)
 export const getStoryboard = () => api('/api/storyboard')
