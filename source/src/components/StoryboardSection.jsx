@@ -115,38 +115,44 @@ export default function StoryboardSection({
       ) : (
         <>
           <Box className="sb-toolbar">
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 'none' }}>
-              <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>提示词档位</Typography>
-              <ToggleButtonGroup size="small" exclusive value={rule}
-                onChange={(e, v) => { if (v) setRule(v) }}
-                sx={{
-                  '& .MuiToggleButton-root': {
-                    py: 0.15, px: 1.25, fontSize: 12, lineHeight: 1.9,
-                    textTransform: 'none', fontWeight: 400, color: 'text.secondary',
-                    '&.Mui-selected': { fontWeight: 500 },
-                  },
-                }}>
-                <ToggleButton value="basic">标准</ToggleButton>
-                <ToggleButton value="seedance25">分镜脚本</ToggleButton>
-              </ToggleButtonGroup>
+            <Box className="sb-row">
+              <Box className="sb-group" sx={{ flex: 'none' }}>
+                <Typography className="sb-label">提示词档位</Typography>
+                <ToggleButtonGroup size="small" exclusive value={rule}
+                  onChange={(e, v) => { if (v) setRule(v) }}
+                  sx={{
+                    '& .MuiToggleButton-root': {
+                      py: 0.15, px: 1.25, fontSize: 12, lineHeight: 1.9,
+                      textTransform: 'none', fontWeight: 400, color: 'text.secondary',
+                      '&.Mui-selected': { fontWeight: 500 },
+                    },
+                  }}>
+                  <ToggleButton value="basic">标准</ToggleButton>
+                  <ToggleButton value="seedance25">分镜脚本</ToggleButton>
+                </ToggleButtonGroup>
+              </Box>
+              <Box className="sb-group" sx={{ flex: 1, minWidth: 200 }}>
+                <Typography className="sb-label">画面风格</Typography>
+                <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
+                  sx={{ fontSize: 12.5, flex: 1, minWidth: 0, maxWidth: 340, bgcolor: '#fff' }}>
+                  {STYLES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{s}</MenuItem>)}
+                </Select>
+              </Box>
             </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 150 }}>
-              <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>画面风格</Typography>
-              <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
-                sx={{ fontSize: 12.5, flex: 1, maxWidth: 280, bgcolor: '#fff' }}>
-                {STYLES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{s}</MenuItem>)}
-              </Select>
+
+            <Box className="sb-row sb-row-actions">
+              <Chip size="small" variant="outlined" label={`已生成 ${done} / ${list.length}`}
+                color={done === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
+              <Box sx={{ flex: 1 }} />
+              <Button size="small" variant="outlined" startIcon={<SaveIcon sx={{ fontSize: 16 }} />}
+                onClick={onSave} disabled={busy || !done} sx={{ flex: 'none' }}>
+                保存修改
+              </Button>
+              <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
+                onClick={onGenAll} disabled={busy} sx={{ flex: 'none' }}>
+                {busy && !busyId ? '正在生成全部…' : done ? '全部重新生成' : '生成全部提示词'}
+              </Button>
             </Box>
-            <Chip size="small" variant="outlined" label={`已生成 ${done} / ${list.length}`}
-              color={done === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5 }} />
-            <Button size="small" variant="outlined" startIcon={<SaveIcon sx={{ fontSize: 16 }} />}
-              onClick={onSave} disabled={busy || !done} sx={{ flex: 'none' }}>
-              保存修改
-            </Button>
-            <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
-              onClick={onGenAll} disabled={busy} sx={{ flex: 'none' }}>
-              {busy && !busyId ? '正在生成全部…' : done ? '全部重新生成' : '生成全部提示词'}
-            </Button>
           </Box>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.75 }}>
