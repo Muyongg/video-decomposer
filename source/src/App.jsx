@@ -22,7 +22,7 @@ import {
   listVideos, listCharacters, decompose, getResultText, getUsage,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
-  clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages,
+  clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
 } from './core/api.js'
 import {
@@ -277,6 +277,7 @@ export default function App() {
   const [clipBusy, setClipBusy] = useState('')
   const [clipPending, setClipPending] = useState(0)
   const [refImages, setRefImages] = useState([])
+  const [refBusy, setRefBusy] = useState(false)
   const [firstFrames, setFirstFrames] = useState({})
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
@@ -772,6 +773,52 @@ export default function App() {
     getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
   }, [active, refImages.length])
 
+  const refreshRefImages = async () => {
+    try { const d = await getRefImages(); setRefImages(d.images || []) } catch { /* 静默 */ }
+  }
+
+  // 上传本地图片当首帧参考：逐张转 dataURL 交给后端落盘
+  const handleUploadRef = async (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => /^image\/(png|jpe?g|webp)$/i.test(f.type))
+    if (!files.length) { setVideoState({ msg: '只支持 png / jpg / webp 图片', kind: 'err' }); return }
+    setRefBusy(true)
+    let okN = 0
+    let errMsg = ''
+    for (const f of files) {
+      try {
+        if (f.size > 12 * 1024 * 1024) throw new Error(`${f.name} 超过 12MB`)
+        const data = await new Promise((resolve, reject) => {
+          const r = new FileReader()
+          r.onload = () => resolve(String(r.result || ''))
+          r.onerror = () => reject(new Error(`${f.name} 读取失败`))
+          r.readAsDataURL(f)
+        })
+        await uploadLocalRef({ name: f.name.replace(/\.[^.]+$/, '').slice(0, 40), data })
+        okN += 1
+      } catch (e) { errMsg = e.message }
+    }
+    await refreshRefImages()
+    setRefBusy(false)
+    setVideoState(okN
+      ? { msg: `已添加 ${okN} 张本地参考图，可在每镜「首帧参考」里选${errMsg ? `；${errMsg}` : ''}`, kind: errMsg ? 'err' : 'ok' }
+      : { msg: `上传失败：${errMsg}`, kind: 'err' })
+  }
+
+  const handleDeleteRef = async (relPath) => {
+    try {
+      await deleteLocalRef(relPath)
+      setFirstFrames((m) => {
+        const next = { ...m }
+        for (const k of Object.keys(next)) if (next[k] === relPath) delete next[k]
+        return next
+      })
+      await refreshRefImages()
+      setVideoState({ msg: '已删除这张本地参考图', kind: 'ok' })
+    } catch (e) {
+      setVideoState({ msg: `删除失败：${e.message}`, kind: 'err' })
+    }
+  }
+
   // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
   useEffect(() => {
     if (active !== 6) return undefined
@@ -922,6 +969,7 @@ export default function App() {
           busy={clipBusy} pending={clipPending}
           refImages={refImages} firstFrames={firstFrames}
           onPickFrame={(seg, path) => setFirstFrames((m) => ({ ...m, [String(seg)]: path }))}
+          onUploadRef={handleUploadRef} onDeleteRef={handleDeleteRef} refBusy={refBusy}
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />

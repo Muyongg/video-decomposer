@@ -48,8 +48,16 @@ export const deleteVideo = (name) => api(`/api/video?name=${encodeURIComponent(n
 // 本会话费用统计
 export const getUsage = () => api('/api/usage')
 
-// 可当视频首帧的参考图（场景图 / 人物定妆图）
+// 可当视频首帧的参考图（场景图 / 人物定妆图 / 本地上传的图）
 export const getRefImages = () => api('/api/ref_images')
+
+// 本地上传的参考图（从自己电脑选图，存到会话目录后当首帧用）
+export const uploadLocalRef = (payload) => post('/api/local_ref', payload)
+export const deleteLocalRef = (relPath) => api('/api/local_ref', {
+  method: 'DELETE',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ path: relPath }),
+})
 
 // 阶段二：拆解
 export const decompose = (payload) => post('/api/decompose', payload)

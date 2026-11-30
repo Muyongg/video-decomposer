@@ -589,6 +589,21 @@ app.get('/api/asset_image', wrap((req, res) => {
 
 // 可供视频首帧使用的参考图：本次会话已生成的场景图 + 人物定妆图
 // 道具图是 1:1 方图，不适合当视频首帧，不列出
+// 本地参考图的存储位置与校验参数（用户从自己电脑上传的图）
+const LOCAL_REF_DIR = 'localrefs'
+const LOCAL_REF_META = 'localrefs.json'
+const LOCAL_REF_MAX = 12 * 1024 * 1024
+const LOCAL_REF_EXT = { png: 'png', jpeg: 'jpg', jpg: 'jpg', webp: 'webp' }
+
+function readLocalRefMeta(dir) {
+  const meta = readJsonFile(path.join(dir, LOCAL_REF_META), [])
+  return Array.isArray(meta) ? meta : []
+}
+
+function writeLocalRefMeta(dir, list) {
+  fs.writeFileSync(path.join(dir, LOCAL_REF_META), JSON.stringify(list, null, 2), 'utf8')
+}
+
 app.get('/api/ref_images', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
   const result = readLatest(dir)
@@ -629,7 +644,57 @@ app.get('/api/ref_images', wrap((req, res) => {
     }
   }
 
+  const lDir = path.join(dir, LOCAL_REF_DIR)
+  for (const it of readLocalRefMeta(dir)) {
+    const f = String(it.file || '')
+    if (!f || !fs.existsSync(path.join(lDir, f))) continue
+    images.push({
+      path: `${LOCAL_REF_DIR}/${f}`, kind: '本地', id: f,
+      label: `本地 · ${String(it.name || f).slice(0, 20)}`,
+    })
+  }
+
   res.json({ ok: true, images })
+}))
+
+// ---------- 本地参考图：用户从自己电脑上传，供视频生成当首帧 ----------
+app.post('/api/local_ref', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const raw = String(req.body?.data || '')
+  const name = String(req.body?.name || '图片').slice(0, 60)
+  const m = /^data:image\/([a-z]+);base64,([\s\S]+)$/i.exec(raw)
+  if (!m) throw new Error('不是有效的图片数据')
+  const ext = LOCAL_REF_EXT[m[1].toLowerCase()]
+  if (!ext) throw new Error('只支持 png / jpg / webp')
+  let buf
+  try { buf = Buffer.from(m[2].replace(/\s/g, ''), 'base64') } catch { throw new Error('图片解码失败') }
+  if (!buf.length) throw new Error('图片内容为空')
+  if (buf.length > LOCAL_REF_MAX) throw new Error(`图片超过 ${LOCAL_REF_MAX / 1024 / 1024}MB，请压缩后再上传`)
+
+  const ld = path.join(dir, LOCAL_REF_DIR)
+  fs.mkdirSync(ld, { recursive: true })
+  const file = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${ext}`
+  fs.writeFileSync(path.join(ld, file), buf)
+
+  const meta = readLocalRefMeta(dir).filter((x) => fs.existsSync(path.join(ld, String(x.file || ''))))
+  meta.push({ file, name, size: buf.length, at: new Date().toISOString() })
+  writeLocalRefMeta(dir, meta.slice(-40))
+
+  res.json({
+    ok: true,
+    image: { path: `${LOCAL_REF_DIR}/${file}`, kind: '本地', id: file, label: `本地 · ${name}` },
+  })
+}))
+
+app.delete('/api/local_ref', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const rel = String(req.body?.path || req.query?.path || '')
+  const base = path.basename(rel)
+  if (!base || base !== rel.replace(/^localrefs\//, '')) throw new Error('文件名无效')
+  const abs = path.join(dir, LOCAL_REF_DIR, base)
+  if (fs.existsSync(abs)) fs.unlinkSync(abs)
+  writeLocalRefMeta(dir, readLocalRefMeta(dir).filter((x) => x.file !== base))
+  res.json({ ok: true })
 }))
 
 // 本会话的费用统计（只统计该会话自己的调用，按标签页隔离）
