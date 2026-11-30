@@ -1,6 +1,6 @@
-# 依赖
-node_modules/
-source/node_modules/
+# 依赖（本地是软链接指向别的项目，不入库）
+node_modules
+source/node_modules
 
 # 构建中间产物（发布用的 public/ 是提交的）
 source/dist/
