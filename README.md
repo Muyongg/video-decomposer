@@ -35,7 +35,7 @@ npm install
 cd source && npm install && cd ..
 
 # 2. 启动（后端同时托管 public 里的前端）
-PORT=3085 node server.js
+PORT=3085 node server.js   # 也可以 npm start，不加 PORT 时默认 3000
 ```
 
 打开 http://localhost:3085 。
