@@ -605,6 +605,14 @@ app.get('/api/usage', wrap((req, res) => {
 // ---------- 阶段五：分镜表 → 视频生成提示词 ----------
 const SB_PROMPTS = 'storyboard_prompts.json'
 
+// 分镜提示词档位：basic 轻量（60～120 字）｜seedance25 按 skills/video 下的规范精修（220～380 字）
+const SB_RULES = ['basic', 'seedance25']
+const SB_VIDEO_RULE_FILE = path.join(SKILLS_DIR, 'video', 'storyboard-seedance25.md')
+
+function readVideoRule() {
+  try { return fs.readFileSync(SB_VIDEO_RULE_FILE, 'utf8').trim() } catch { return '' }
+}
+
 function readJsonFile(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return fallback }
 }
@@ -623,7 +631,7 @@ function parseModelArray(raw) {
 }
 
 // 分镜提示词 system：把分镜表转成可直接喂给 Seedance 的中文提示词
-function buildStoryboardSystem(result, segs, style) {
+function buildStoryboardSystem(result, segs, style, rule = 'basic') {
   const chars = (Array.isArray(result.characters) ? result.characters : [])
     .map((c) => `${c.name || c.char_id}（${[c.appearance, c.clothing].filter(Boolean).join('，') || '以画面为准'}）`)
     .join('；') || '（无）'
@@ -636,7 +644,7 @@ function buildStoryboardSystem(result, segs, style) {
   const rows = segs
     .map((s) => `${s.seg_no}. 时间 ${s.time_range || '未给'}｜景别画面：${s.shot || '未给'}｜剧情：${s.plot || '未给'}｜台词：${s.dialogue || '无'}`)
     .join('\n')
-  return `你是短剧分镜师，任务是把分镜表改写成「AI 视频生成提示词」。
+  const brief = `你是短剧分镜师，任务是把分镜表改写成「AI 视频生成提示词」。
 
 【完整剧情】
 ${String(result.plot_full || '').slice(0, 1200) || '（未提供）'}
@@ -654,7 +662,25 @@ ${props}
 ${String(result.dialogue_full || '').slice(0, 900) || '（无）'}
 
 【分镜表，共 ${segs.length} 镜】
-${rows}
+${rows}`
+
+  if (rule === 'seedance25') {
+    const doc = readVideoRule()
+    return `${brief}
+
+【逐镜写作规范 · 必须逐条执行】
+${doc || '（规范文件缺失，按此写：每条 220～380 字的一段连续中文，含主体动作、全身动作细节、环境动态、光照与材质、镜头运动）'}
+
+【本片统一画面风格】
+${style}
+
+【输出格式】
+只返回 JSON 数组，不要代码块，不要任何解释文字：
+[{"seg_no":1,"duration":5,"prompt":"..."}]
+数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。每条 prompt 是 220～380 字的一段连续中文，六条必写内容全部覆盖。`
+  }
+
+  return `${brief}
 
 写作要求：
 1. 为每一镜写一条中文提示词，只描述画面里发生什么，不写镜头分析、不写解释。
@@ -700,12 +726,13 @@ app.post('/api/storyboard_prompts', wrap(async (req, res) => {
   const cfg = cfgFrom(req, { model: String(req.body?.model || '').trim() })
   if (!cfg.model) throw new Error('缺少剧本模型名')
   const style = String(req.body?.style || '写实电影感，浅景深，自然光').trim()
+  const rule = SB_RULES.includes(String(req.body?.rule || '')) ? String(req.body.rule) : 'basic'
   const onlySeg = Number(req.body?.seg_no) || 0
 
   const target = onlySeg ? segs.filter((s) => Number(s.seg_no) === onlySeg) : segs
   if (!target.length) throw new Error('没有这个镜号')
 
-  const out = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system: buildStoryboardSystem(result, target, style) })
+  const out = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system: buildStoryboardSystem(result, target, style, rule) })
   recordUsage(dir, out.usage)
 
   const next = mergeStoryboardPrompts(target, parseModelArray(out.text))

@@ -1,6 +1,7 @@
 import React from 'react'
 import {
   Box, Typography, Button, TextField, Chip, IconButton, Tooltip, MenuItem, Select, Alert,
+  ToggleButtonGroup, ToggleButton,
 } from '@mui/material'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import RefreshIcon from '@mui/icons-material/Refresh'
@@ -17,10 +18,12 @@ const STYLES = [
   '黑白胶片质感，高对比，颗粒感',
 ]
 
-function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy }) {
+function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }) {
   const seg = Number(item.seg_no) || index + 1
   const mine = busy && Number(busyId) === seg
   const empty = !String(item.prompt || '').trim()
+  const len = String(item.prompt || '').trim().length
+  const short = rule === 'seedance25' && len > 0 && len < 200
   return (
     <Box
       className="fade-up"
@@ -34,6 +37,11 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy }) {
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Box className="seg-badge">第 {seg} 镜</Box>
         {item.time_range && <Chip size="small" variant="outlined" label={item.time_range} sx={{ height: 22, fontSize: 11.5 }} />}
+        {len > 0 && (
+          <Typography sx={{ fontSize: 11.5, flex: 'none', color: short ? '#b45309' : 'text.secondary' }}>
+            {len} 字{short ? '（偏短）' : ''}
+          </Typography>
+        )}
         {item.shot && (
           <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 1, minWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {item.shot}
@@ -79,7 +87,7 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy }) {
 }
 
 export default function StoryboardSection({
-  items, style, setStyle, busy, busyId,
+  items, style, setStyle, rule, setRule, busy, busyId,
   onChangeItem, onGenAll, onGenOne, onSave, onCopy, msg, kind,
 }) {
   const list = Array.isArray(items) ? items : []
@@ -89,7 +97,11 @@ export default function StoryboardSection({
     <Box>
       <StepTitle num="6">分镜提示词</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
-        把第 1 步拆出的分镜表，逐镜改写成能直接喂给视频模型的中文提示词。生成后可以逐条改，改完记得保存。
+        把第 1 步拆出的分镜表，逐镜改写成能直接喂给视频模型的中文提示词。
+        {rule === 'seedance25'
+          ? '当前「2.5 精修」档按 Seedance 2.5 规范写：每镜 220～380 字，写到全身动作链、环境动态、光照落在皮肤上、前景中景背景空气四层画面。出片更稳，但更费 token。'
+          : '当前「标准」档每镜 60～120 字，速度快、省 token，适合先看整体节奏。'}
+        生成后可以逐条改，改完记得保存。
       </Typography>
 
       {!list.length ? (
@@ -100,6 +112,21 @@ export default function StoryboardSection({
       ) : (
         <>
           <Box className="sb-toolbar">
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 'none' }}>
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>提示词档位</Typography>
+              <ToggleButtonGroup size="small" exclusive value={rule}
+                onChange={(e, v) => { if (v) setRule(v) }}
+                sx={{
+                  '& .MuiToggleButton-root': {
+                    py: 0.15, px: 1.25, fontSize: 12, lineHeight: 1.9,
+                    textTransform: 'none', fontWeight: 400, color: 'text.secondary',
+                    '&.Mui-selected': { fontWeight: 500 },
+                  },
+                }}>
+                <ToggleButton value="basic">标准</ToggleButton>
+                <ToggleButton value="seedance25">2.5 精修</ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 220 }}>
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>画面风格</Typography>
               <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
@@ -121,7 +148,7 @@ export default function StoryboardSection({
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.75 }}>
             {list.map((it, i) => (
-              <SegCard key={it.seg_no || i} item={it} index={i} busy={busy} busyId={busyId}
+              <SegCard key={it.seg_no || i} item={it} index={i} busy={busy} busyId={busyId} rule={rule}
                 onChange={onChangeItem} onGenOne={onGenOne} onCopy={onCopy} />
             ))}
           </Box>

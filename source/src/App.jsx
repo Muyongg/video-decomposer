@@ -267,6 +267,7 @@ export default function App() {
   // 第 6 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
   const [sbStyle, setSbStyle] = useState('写实电影感，浅景深，自然光')
+  const [sbRule, setSbRule] = useState('seedance25')
   const [sbBusy, setSbBusy] = useState(false)
   const [sbBusyId, setSbBusyId] = useState(0)
   const [sbState, setSbState] = useState({ msg: '', kind: '' })
@@ -624,7 +625,7 @@ export default function App() {
     setSbBusyId(segNo || 0)
     setSbState({ msg: segNo ? `正在重新生成第 ${segNo} 镜…` : `正在逐镜生成 ${sbItems.length} 条提示词，请稍候…`, kind: '' })
     try {
-      const d = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, seg_no: segNo || undefined })
+      const d = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule, seg_no: segNo || undefined })
       setSbItems(d.items || [])
       markDone(5)
       setSbState({ msg: segNo ? `第 ${segNo} 镜已重新生成` : `已生成 ${d.items.length} 条提示词，可逐条修改后保存`, kind: 'ok' })
@@ -824,7 +825,7 @@ export default function App() {
 
       pushLog('⑤ 生成分镜提示词…')
       setActive(5)
-      const sb = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle })
+      const sb = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule })
       setSbItems(sb.items || [])
       markDone(5)
       pushLog(`✓ 分镜提示词完成（${(sb.items || []).length} 条）`)
@@ -900,6 +901,7 @@ export default function App() {
       case 5:
         return <StoryboardSection
           items={sbItems} style={sbStyle} setStyle={setSbStyle}
+          rule={sbRule} setRule={setSbRule}
           busy={sbBusy} busyId={sbBusyId}
           onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
           onSave={handleSbSave} onCopy={copy}
