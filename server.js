@@ -587,6 +587,51 @@ app.get('/api/asset_image', wrap((req, res) => {
   res.type(path.extname(target)).sendFile(target)
 }))
 
+// 可供视频首帧使用的参考图：本次会话已生成的场景图 + 人物定妆图
+// 道具图是 1:1 方图，不适合当视频首帧，不列出
+app.get('/api/ref_images', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const result = readLatest(dir)
+  const scDesc = {}
+  for (const s of (Array.isArray(result.scenes) ? result.scenes : [])) {
+    const id = String(s.scene_id || '').trim()
+    if (id) scDesc[id] = String(s.description || '').trim()
+  }
+  const charName = {}
+  for (const c of (Array.isArray(result.characters) ? result.characters : [])) {
+    const id = String(c.char_id || '').trim()
+    if (id) charName[id] = String(c.name || '').trim()
+  }
+  const images = []
+
+  const sDir = path.join(dir, 'scenes')
+  if (fs.existsSync(sDir)) {
+    for (const f of fs.readdirSync(sDir).sort()) {
+      if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
+      const id = f.replace(/\.\w+$/, '')
+      const desc = scDesc[id] || ''
+      images.push({
+        path: `scenes/${f}`, kind: '场景', id,
+        label: `场景 ${id}${desc ? ' · ' + desc.slice(0, 14) : ''}`,
+      })
+    }
+  }
+
+  const cDir = path.join(dir, 'characters')
+  if (fs.existsSync(cDir)) {
+    for (const d of fs.readdirSync(cDir).sort()) {
+      if (!fs.existsSync(path.join(cDir, d, 'sheet.png'))) continue
+      const nm = charName[d] || ''
+      images.push({
+        path: `characters/${d}/sheet.png`, kind: '人物', id: d,
+        label: `人物 ${nm || d} 定妆`,
+      })
+    }
+  }
+
+  res.json({ ok: true, images })
+}))
+
 // 本会话的费用统计（只统计该会话自己的调用，按标签页隔离）
 app.get('/api/usage', wrap((req, res) => {
   const { dir } = sessionDir(req, res)

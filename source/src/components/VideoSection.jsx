@@ -18,7 +18,7 @@ const STATUS = {
   cancelled: { text: '已取消', color: 'default' },
 }
 
-function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready }) {
+function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, frame, onPickFrame }) {
   const seg = Number(item.seg_no) || index + 1
   const st = job?.status || ''
   const meta = STATUS[st]
@@ -77,6 +77,24 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready }) {
 
         {running && <LinearProgress className="busy-strip" sx={{ borderRadius: 2, height: 3 }} />}
 
+        {refs.length > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 'none' }}>首帧参考</Typography>
+            <Select size="small" displayEmpty value={frame} disabled={running || mine}
+              onChange={(e) => onPickFrame(seg, e.target.value)}
+              sx={{ fontSize: 12, minWidth: 178, maxWidth: 300, bgcolor: '#fff' }}>
+              <MenuItem value="" sx={{ fontSize: 12 }}>不用（纯文字生成）</MenuItem>
+              {refs.map((r) => (
+                <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12 }}>{r.label}</MenuItem>
+              ))}
+            </Select>
+            {job?.degraded && (
+              <Chip size="small" color="warning" variant="outlined" label="参考图未被接口接受，已按纯文字出片"
+                sx={{ height: 20, fontSize: 11 }} />
+            )}
+          </Box>
+        )}
+
         <Typography sx={{
           fontSize: 12, color: noPrompt ? '#b45309' : '#64748b', lineHeight: 1.7,
           display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -96,6 +114,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready }) {
 
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
+  refImages, firstFrames, onPickFrame,
 }) {
   const list = Array.isArray(items) ? items : []
   const withPrompt = list.filter((x) => String(x.prompt || '').trim())
@@ -110,6 +129,7 @@ export default function VideoSection({
       <StepTitle num="7">视频生成</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         按镜头逐条生成 mp4。排队和生成需要时间（一条通常 1～3 分钟），可以离开这个页面，回来会接着查进度。
+        每镜可以挂一张场景图或人物定妆图当首帧，人物长相和服装会稳很多；不挂就是纯文字生成。
       </Typography>
 
       {!withPrompt.length ? (
@@ -165,6 +185,9 @@ export default function VideoSection({
               <JobCard key={it.seg_no || i} item={it} index={i}
                 job={jobs?.[String(it.seg_no)]} busy={busy} ready={ready}
                 onStart={onStart} onRedo={onRedo}
+                refs={Array.isArray(refImages) ? refImages : []}
+                frame={(firstFrames || {})[String(it.seg_no)] || ''}
+                onPickFrame={onPickFrame}
                 videoUrl={it.seg_no && jobs?.[String(it.seg_no)]?.file
                   ? videoUrlOf(jobs[String(it.seg_no)].file) : ''} />
             ))}

@@ -22,7 +22,7 @@ import {
   listVideos, listCharacters, decompose, getResultText, getUsage,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
-  clipStart, clipPoll, clipReset, clipVideoUrl,
+  clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
 } from './core/api.js'
 import {
@@ -276,6 +276,8 @@ export default function App() {
   const [clipJobs, setClipJobs] = useState({})
   const [clipBusy, setClipBusy] = useState('')
   const [clipPending, setClipPending] = useState(0)
+  const [refImages, setRefImages] = useState([])
+  const [firstFrames, setFirstFrames] = useState({})
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
@@ -688,6 +690,7 @@ export default function App() {
     resolution: videoOpt.resolution,
     watermark: videoOpt.watermark,
     generate_audio: videoOpt.audio,
+    first_frame: firstFrames[String(it.seg_no)] || '',
   })
 
   const handleClipStart = async (segNo) => {
@@ -762,6 +765,12 @@ export default function App() {
   useEffect(() => {
     if (active >= 5 && !sbItems.length) loadSb()
   }, [active, sbItems.length, loadSb])
+
+  // 进入第 7 步时拉一次可用首帧参考图
+  useEffect(() => {
+    if (active !== 6 || refImages.length) return
+    getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
+  }, [active, refImages.length])
 
   // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
   useEffect(() => {
@@ -911,6 +920,8 @@ export default function App() {
           items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
           onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
           busy={clipBusy} pending={clipPending}
+          refImages={refImages} firstFrames={firstFrames}
+          onPickFrame={(seg, path) => setFirstFrames((m) => ({ ...m, [String(seg)]: path }))}
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />

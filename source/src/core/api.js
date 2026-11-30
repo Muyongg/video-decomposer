@@ -48,6 +48,9 @@ export const deleteVideo = (name) => api(`/api/video?name=${encodeURIComponent(n
 // 本会话费用统计
 export const getUsage = () => api('/api/usage')
 
+// 可当视频首帧的参考图（场景图 / 人物定妆图）
+export const getRefImages = () => api('/api/ref_images')
+
 // 阶段二：拆解
 export const decompose = (payload) => post('/api/decompose', payload)
 export const listCharacters = () => api('/api/characters')
