@@ -702,18 +702,24 @@ function writeLocalRefMeta(dir, list) {
   fs.writeFileSync(path.join(dir, LOCAL_REF_META), JSON.stringify(list, null, 2), 'utf8')
 }
 
+// 素材清单：人物设定图 / 场景图 / 道具图，每张都带「名称」，供视频生成逐图标注
 app.get('/api/ref_images', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
   const result = readLatest(dir)
-  const scDesc = {}
+  const scName = {}
   for (const s of (Array.isArray(result.scenes) ? result.scenes : [])) {
-    const id = String(s.scene_id || '').trim()
-    if (id) scDesc[id] = String(s.description || '').trim()
+    const id = String(s.scene_id || s.name || '').trim()
+    if (id) scName[id] = String(s.name || s.location || s.description || id).trim().slice(0, 20)
   }
   const charName = {}
   for (const c of (Array.isArray(result.characters) ? result.characters : [])) {
     const id = String(c.char_id || '').trim()
     if (id) charName[id] = String(c.name || '').trim()
+  }
+  const propName = {}
+  for (const p of (Array.isArray(result.props) ? result.props : [])) {
+    const id = String(p.prop_id || p.name || '').trim()
+    if (id) propName[id] = String(p.name || id).trim()
   }
   const images = []
   const ov = readOverrides(dir)
@@ -724,16 +730,13 @@ app.get('/api/ref_images', wrap((req, res) => {
     for (const f of fs.readdirSync(sDir).sort()) {
       if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
       const id = f.replace(/\.\w+$/, '')
-      const desc = scDesc[id] || ''
+      const nm = scName[id] || id
       const o = ov[ovKey('scenes', id)]
       if (o) {
         used.add(ovKey('scenes', id))
-        images.push({ path: o.path, kind: '场景', id, label: `场景 ${id} · 本地图${desc ? ' · ' + desc.slice(0, 10) : ''}` })
+        images.push({ path: o.path, kind: '场景', id, name: nm, role: '场景', label: `场景 · ${nm}（本地图）` })
       } else {
-        images.push({
-          path: `scenes/${f}`, kind: '场景', id,
-          label: `场景 ${id}${desc ? ' · ' + desc.slice(0, 14) : ''}`,
-        })
+        images.push({ path: `scenes/${f}`, kind: '场景', id, name: nm, role: '场景', label: `场景 · ${nm}` })
       }
     }
   }
@@ -742,8 +745,25 @@ app.get('/api/ref_images', wrap((req, res) => {
   if (fs.existsSync(cDir)) {
     for (const d of fs.readdirSync(cDir).sort()) {
       if (!fs.existsSync(path.join(cDir, d, 'sheet.png'))) continue
-      const nm = charName[d] || ''
-      images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, label: `人物 ${nm || d} 定妆` })
+      const nm = charName[d] || d
+      images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, name: nm, role: '角色', label: `角色 · ${nm}（定妆）` })
+    }
+  }
+
+  // 道具图：1:1 方图，不再排除，视频生成需要它给道具定型
+  const pDir = path.join(dir, 'props')
+  if (fs.existsSync(pDir)) {
+    for (const f of fs.readdirSync(pDir).sort()) {
+      if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
+      const id = f.replace(/\.\w+$/, '')
+      const nm = propName[id] || id
+      const o = ov[ovKey('props', id)]
+      if (o) {
+        used.add(ovKey('props', id))
+        images.push({ path: o.path, kind: '道具', id, name: nm, role: '道具', label: `道具 · ${nm}（本地图）` })
+      } else {
+        images.push({ path: `props/${f}`, kind: '道具', id, name: nm, role: '道具', label: `道具 · ${nm}` })
+      }
     }
   }
 
@@ -752,7 +772,9 @@ app.get('/api/ref_images', wrap((req, res) => {
     if (used.has(k)) continue
     const [kd, id] = k.split(':')
     if (kd === 'scenes') {
-      images.push({ path: v.path, kind: '场景', id, label: `场景 ${id} · 本地图` })
+      images.push({ path: v.path, kind: '场景', id, name: scName[id] || id, role: '场景', label: `场景 · ${scName[id] || id}（本地图）` })
+    } else if (kd === 'props') {
+      images.push({ path: v.path, kind: '道具', id, name: propName[id] || id, role: '道具', label: `道具 · ${propName[id] || id}（本地图）` })
     }
   }
 
@@ -1142,33 +1164,80 @@ function localImageDataUri(dir, rel) {
   return `data:image/${mime};base64,${fs.readFileSync(abs).toString('base64')}`
 }
 
-async function createVideoTask(cfg, { prompt, ratio, duration, resolution, watermark, generateAudio, frameUri }) {
+// 参考图对照表：让模型知道「第几张图是谁」，这是多主体参考能对齐的关键
+function refLegend(refs) {
+  return refs.map((r, i) => `参考图${i + 1}＝${r.role || '参考'}「${r.name || '未命名'}」`).join('；')
+}
+
+// 参考图对画面的一致性约束，只对有该类参考的部分生效
+function refConstraint(refs) {
+  const roles = new Set(refs.map((r) => r.role))
+  const lines = []
+  if (roles.has('角色')) lines.push('人物的脸型、发型、服装、体态严格按对应角色设定图，不要换人')
+  if (roles.has('场景')) lines.push('场景的空间结构、陈设位置、材质、色调与光位严格按对应场景图')
+  if (roles.has('道具')) lines.push('道具的形制、比例、颜色、材质严格按对应道具图')
+  return lines
+}
+
+const REF_MAX = 6
+
+// 按降级阶梯构造 content：带标注多图 → 多图无标注 → 单图 → 纯文字
+function buildContent(prompt, refs, mode) {
+  const content = []
+  if (!refs.length || mode === 'text') {
+    content.push({ type: 'text', text: prompt })
+    return content
+  }
+  const use = mode === 'single' ? refs.slice(0, 1) : refs
+  const legend = refLegend(use)
+  const rules = refConstraint(use)
+  const head = `【参考图对照】${legend}${rules.length ? '\n【一致性要求】' + rules.join('；') : ''}\n\n【镜头要求】\n${prompt}`
+  content.push({ type: 'text', text: head })
+  use.forEach((r, i) => {
+    if (mode === 'labeled') {
+      content.push({ type: 'text', text: `参考图${i + 1}：${r.role || '参考'}「${r.name || '未命名'}」` })
+    }
+    content.push({ type: 'image_url', image_url: { url: r.uri } })
+  })
+  return content
+}
+
+async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolution, watermark, generateAudio }) {
   const url = `${String(cfg.baseUrl).replace(/\/$/, '')}/contents/generations/tasks`
-  const content = [{ type: 'text', text: prompt }]
-  if (frameUri) content.push({ type: 'image_url', image_url: { url: frameUri } })
-  const body = {
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` }
+  const base = {
     model: cfg.videoModel,
-    content,
     ratio: ratio || '16:9',
     duration: Number(duration) || 5,
     resolution: resolution || '720p',
     watermark: !!watermark,
     generate_audio: generateAudio !== false,
   }
-  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` }
-  let resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
-  let data = await resp.json().catch(() => ({}))
-  let degraded = false
-  // 首帧图不被接受（常见于仅支持文生视频或不允许 data URI）时，退回纯文本重试一次
-  if (!resp.ok && frameUri) {
-    const plain = { ...body, content: [{ type: 'text', text: prompt }] }
-    const retry = await fetch(url, { method: 'POST', headers, body: JSON.stringify(plain) })
-    const retryData = await retry.json().catch(() => ({}))
-    if (retry.ok && retryData?.id) { resp = retry; data = retryData; degraded = true }
+  // 阶梯逐级降级，保证「宁可少带图也别整镜失败」
+  const ladder = refs.length
+    ? ['labeled', ...(refs.length > 1 ? ['plain', 'single'] : ['single']), 'text']
+    : ['text']
+  let lastErr = ''
+  for (let i = 0; i < ladder.length; i++) {
+    const mode = ladder[i]
+    const body = { ...base, content: buildContent(prompt, refs, mode) }
+    let resp, data
+    try {
+      resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+      data = await resp.json().catch(() => ({}))
+    } catch (e) {
+      lastErr = e.message
+      continue
+    }
+    if (resp.ok && data?.id) {
+      const degraded = mode === 'labeled' ? '' : mode === 'plain' ? 'nolabel' : mode === 'single' && refs.length > 1 ? 'single' : mode === 'single' ? '' : 'text'
+      return { taskId: data.id, degraded, mode, refUsed: mode === 'text' ? 0 : mode === 'single' ? 1 : refs.length }
+    }
+    lastErr = data?.error?.message || data?.message || `视频接口返回 ${resp.status}`
+    // 认证/参数类错误换阶梯也没用，直接抛
+    if ([401, 403, 404].includes(resp.status)) throw new Error(lastErr)
   }
-  if (!resp.ok) throw new Error(data?.error?.message || data?.message || `视频接口返回 ${resp.status}`)
-  if (!data?.id) throw new Error('视频接口未返回任务 ID')
-  return { taskId: data.id, degraded }
+  throw new Error(lastErr || '视频接口不接受本次请求')
 }
 
 app.post('/api/clip/start', wrap(async (req, res) => {
@@ -1182,23 +1251,49 @@ app.post('/api/clip/start', wrap(async (req, res) => {
   const ratio = String(req.body?.ratio || '16:9')
   const resolution = String(req.body?.resolution || '720p').toLowerCase()
   const duration = Math.max(4, Math.min(30, Number(req.body?.duration) || 5))
-  const firstFrame = String(req.body?.first_frame || '').trim()
-  const frameUri = firstFrame ? localImageDataUri(dir, firstFrame) : ''
 
-  const { taskId, degraded } = await createVideoTask(cfg, {
-    prompt, ratio, duration, resolution,
+  // 参考图：优先用 refs 数组（可含角色/场景/道具并带名称），退化兼容旧的 first_frame 单图
+  let refs = []
+  let skipped = 0
+  let bytes = 0
+  const REF_BYTES_MAX = 8 * 1024 * 1024
+  const rawRefs = Array.isArray(req.body?.refs) ? req.body.refs : []
+  for (const it of rawRefs.slice(0, REF_MAX)) {
+    const rel = String(it?.path || '').trim()
+    if (!rel) continue
+    const uri = localImageDataUri(dir, rel)
+    if (!uri) continue
+    if (bytes + uri.length > REF_BYTES_MAX) { skipped += 1; continue }
+    bytes += uri.length
+    refs.push({
+      uri,
+      role: String(it?.role || it?.kind || '参考').slice(0, 8),
+      name: String(it?.name || '').slice(0, 40),
+      path: rel,
+    })
+  }
+  const firstFrame = String(req.body?.first_frame || '').trim()
+  if (!refs.length && firstFrame) {
+    const uri = localImageDataUri(dir, firstFrame)
+    if (uri) refs.push({ uri, role: '参考', name: '首帧', path: firstFrame })
+  }
+
+  const { taskId, degraded, mode, refUsed } = await createVideoTask(cfg, {
+    prompt, refs, ratio, duration, resolution,
     watermark: !!req.body?.watermark,
     generateAudio: req.body?.generate_audio !== false,
-    frameUri,
   })
 
   const jobs = readJobs(dir)
   jobs[String(segNo)] = {
     seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration, resolution,
-    createdAt: Date.now(), error: '', file: '', degraded,
+    createdAt: Date.now(), error: '', file: '', degraded, mode,
+    refCount: refUsed,
+    refSkipped: skipped,
+    refNames: refs.slice(0, refUsed).map((r) => `${r.role}「${r.name}」`),
   }
   writeJobs(dir, jobs)
-  res.json({ ok: true, seg_no: segNo, taskId, degraded })
+  res.json({ ok: true, seg_no: segNo, taskId, degraded, refUsed, refs: refs.length, skipped })
 }))
 
 // 轮询：把已完成的视频下载到本地（官方视频 URL 24 小时过期，必须落地）

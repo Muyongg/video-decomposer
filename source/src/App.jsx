@@ -304,7 +304,7 @@ export default function App() {
   const [clipBusy, setClipBusy] = useState('')
   const [clipPending, setClipPending] = useState(0)
   const [refImages, setRefImages] = useState([])
-  const [firstFrames, setFirstFrames] = useState({})
+  const [shotRefs, setShotRefs] = useState({})
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
@@ -709,6 +709,20 @@ export default function App() {
     } catch { /* 单次轮询失败不影响后续 */ }
   }, [cfg])
 
+  // 按提示词里出现的名称自动挑参考图：命中角色名/场景名/道具名就带上那张图
+  const REF_MAX = 6
+  const matchRefs = (it, list) => {
+    const text = [it?.prompt, it?.plot, it?.dialogue, it?.shot].filter(Boolean).join(' ')
+    if (!text) return []
+    const hit = (Array.isArray(list) ? list : []).filter((r) => {
+      const nm = String(r.name || '').trim()
+      return nm.length >= 2 && text.includes(nm)
+    })
+    // 角色优先，其次场景，最后道具；总数不超过接口能收的上限
+    const order = { 角色: 0, 场景: 1, 道具: 2 }
+    return hit.sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3)).slice(0, REF_MAX).map((r) => r.path)
+  }
+
   const clipPayload = (it) => ({
     ...apiPayload(),
     seg_no: it.seg_no,
@@ -718,8 +732,36 @@ export default function App() {
     resolution: videoOpt.resolution,
     watermark: videoOpt.watermark,
     generate_audio: videoOpt.audio,
-    first_frame: firstFrames[String(it.seg_no)] || '',
+    refs: (shotRefs[String(it.seg_no)] || []).map((p) => {
+      const r = refImages.find((x) => x.path === p) || {}
+      return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
+    }),
   })
+
+  const handlePickRefs = (seg, arr) => {
+    setShotRefs((m) => ({ ...m, [String(seg)]: Array.isArray(arr) ? arr : [] }))
+  }
+
+  const handleAutoPick = (seg) => {
+    const it = sbItems.find((x) => Number(x.seg_no) === Number(seg))
+    const m = it ? matchRefs(it, refImages) : []
+    setShotRefs((p) => ({ ...p, [String(seg)]: m }))
+    setVideoState(m.length
+      ? { msg: `第 ${seg} 镜已按提示词匹配 ${m.length} 张参考图（带名称一并提交）`, kind: 'ok' }
+      : { msg: `第 ${seg} 镜的提示词里没出现素材名称，可以手动勾选`, kind: 'err' })
+  }
+
+  const handleAutoPickAll = () => {
+    const next = {}
+    let n = 0
+    for (const it of sbItems) {
+      const m = matchRefs(it, refImages)
+      if (m.length) n++
+      next[String(it.seg_no)] = m
+    }
+    setShotRefs(next)
+    setVideoState({ msg: `已按提示词给 ${n} 个镜头挂上参考图，每镜还能手动调整`, kind: n ? 'ok' : 'err' })
+  }
 
   const handleClipStart = async (segNo) => {
     if (!cfg.apiKey.trim()) { setVideoState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
@@ -728,8 +770,10 @@ export default function App() {
     setClipBusy(String(segNo))
     try {
       const d = await clipStart(clipPayload(it))
+      const deg = { nolabel: '，接口不接受逐图标注，已按顺序带图', single: '，接口只收 1 张，已按第一张参考生成', text: '，参考图未被接口接受，已改用纯文字生成' }[d.degraded] || ''
+      const skip = d.skipped ? `，${d.skipped} 张因体积过大未带` : ''
       setVideoState({
-        msg: `第 ${segNo} 镜已提交${d.degraded ? '（参考图未被接口接受，已改用纯文字生成）' : ''}，等待出片…`,
+        msg: `第 ${segNo} 镜已提交（带 ${d.refUsed ?? 0} 张参考图${skip}）${deg}，等待出片…`,
         kind: 'ok',
       })
       markDone(6)
@@ -944,6 +988,22 @@ export default function App() {
     try { const d = await getRefImages(); setRefImages(d.images || []) } catch { /* 静默 */ }
   }
 
+  // 素材清单到手后按提示词自动预填一次（手动改过的镜头不覆盖）
+  useEffect(() => {
+    if (active !== 6 || !refImages.length || !sbItems.length) return
+    setShotRefs((prev) => {
+      const next = { ...prev }
+      let changed = false
+      for (const it of sbItems) {
+        const k = String(it.seg_no)
+        if (Object.prototype.hasOwnProperty.call(prev, k)) continue
+        const m = matchRefs(it, refImages)
+        if (m.length) { next[k] = m; changed = true }
+      }
+      return changed ? next : prev
+    })
+  }, [active, refImages, sbItems])
+
   // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
   useEffect(() => {
     if (active !== 6) return undefined
@@ -1118,8 +1178,10 @@ export default function App() {
           items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
           onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
           busy={clipBusy} pending={clipPending}
-          refImages={refImages} firstFrames={firstFrames}
-          onPickFrame={(seg, path) => setFirstFrames((m) => ({ ...m, [String(seg)]: path }))}
+          refImages={refImages} shotRefs={shotRefs}
+          onPickRefs={handlePickRefs}
+          onAutoPick={handleAutoPick}
+          onAutoPickAll={handleAutoPickAll}
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />

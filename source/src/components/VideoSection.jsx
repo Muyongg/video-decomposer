@@ -1,7 +1,7 @@
 import React from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
-  ListSubheader,
+  ListSubheader, Checkbox, ListItemText,
 } from '@mui/material'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import MovieIcon from '@mui/icons-material/Movie'
@@ -10,8 +10,18 @@ import ReplayIcon from '@mui/icons-material/Replay'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIDEO_RATIOS, VIDEO_RESOLUTIONS } from '../core/constants.js'
 
-// 首帧参考的分组顺序：先本会话生成的，再本地上传的
-const REF_KINDS = ['场景', '人物']
+// 参考图分组：角色 / 场景 / 道具，每张都会带着自己的名称传给视频模型
+const REF_GROUPS = [
+  { kind: '人物', title: '角色设定图' },
+  { kind: '场景', title: '场景图' },
+  { kind: '道具', title: '道具图' },
+]
+
+const DEGRADED_TEXT = {
+  nolabel: '图都带上了，但接口不接受逐图标注',
+  single: '接口只收 1 张，已按第 1 张参考生成',
+  text: '参考图未被接口接受，已按纯文字出片',
+}
 
 const STATUS = {
   queued: { text: '排队中', color: 'default' },
@@ -22,7 +32,7 @@ const STATUS = {
   cancelled: { text: '已取消', color: 'default' },
 }
 
-function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, frame, onPickFrame }) {
+function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick }) {
   const seg = Number(item.seg_no) || index + 1
   const st = job?.status || ''
   const meta = STATUS[st]
@@ -31,6 +41,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const failed = st === 'failed' || st === 'expired' || st === 'cancelled'
   const noPrompt = !String(item.prompt || '').trim()
   const mine = busy && Number(busy) === seg
+  const chosen = Array.isArray(picked) ? picked : []
+  const byPath = new Map(refs.map((r) => [r.path, r]))
 
   return (
     <Box className="fade-up" sx={{
@@ -82,26 +94,51 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         {running && <LinearProgress className="busy-strip" sx={{ borderRadius: 2, height: 3 }} />}
 
         {refs.length > 0 && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-            <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 'none' }}>首帧参考</Typography>
-            <Select size="small" displayEmpty value={frame} disabled={running || mine}
-              onChange={(e) => onPickFrame(seg, e.target.value)}
-              sx={{ fontSize: 12, minWidth: 178, maxWidth: 300, bgcolor: '#fff' }}>
-              <MenuItem value="" sx={{ fontSize: 12 }}>不用（纯文字生成）</MenuItem>
-              {REF_KINDS.map((k) => {
-                const group = refs.filter((r) => (r.kind || '场景') === k)
-                if (!group.length) return null
-                return [
-                  <ListSubheader key={`h-${k}`} sx={{ fontSize: 11, lineHeight: '26px', color: '#94a3b8' }}>{k}图</ListSubheader>,
-                  ...group.map((r) => (
-                    <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12 }}>{r.label}</MenuItem>
-                  )),
-                ]
-              })}
-            </Select>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 'none' }}>参考图</Typography>
+              <Select multiple size="small" value={chosen} disabled={running || mine}
+                onChange={(e) => onPickRefs(seg, e.target.value)}
+                renderValue={(sel) => (sel.length ? `已选 ${sel.length} 张` : '不用（纯文字生成）')}
+                sx={{ fontSize: 12, minWidth: 152, maxWidth: 210, bgcolor: '#fff' }}>
+                {REF_GROUPS.map(({ kind, title }) => {
+                  const group = refs.filter((r) => (r.kind || '场景') === kind)
+                  if (!group.length) return null
+                  return [
+                    <ListSubheader key={`h-${kind}`} sx={{ fontSize: 11, lineHeight: '26px', color: '#94a3b8' }}>{title}</ListSubheader>,
+                    ...group.map((r) => (
+                      <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12, gap: 0.5 }}>
+                        <Checkbox size="small" checked={chosen.includes(r.path)} sx={{ p: 0.25, mr: 0.5 }} />
+                        <ListItemText primary={r.name || r.id} secondary={r.role}
+                          primaryTypographyProps={{ fontSize: 12 }} secondaryTypographyProps={{ fontSize: 10.5 }} />
+                      </MenuItem>
+                    )),
+                  ]
+                })}
+              </Select>
+              <Button size="small" onClick={() => onAutoPick(seg)} disabled={running || mine || !refs.length}
+                sx={{ minWidth: 0, fontSize: 11.5, py: 0.25 }}>
+                按提示词匹配
+              </Button>
+            </Box>
+            {chosen.length > 0 && (
+              <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                {chosen.map((p) => {
+                  const r = byPath.get(p)
+                  if (!r) return null
+                  return (
+                    <Chip key={p} size="small" variant="outlined"
+                      label={`${r.role || '参考'} · ${r.name || r.id}`}
+                      onDelete={running || mine ? undefined : () => onPickRefs(seg, chosen.filter((x) => x !== p))}
+                      sx={{ height: 21, fontSize: 11 }} />
+                  )
+                })}
+              </Box>
+            )}
             {job?.degraded && (
-              <Chip size="small" color="warning" variant="outlined" label="参考图未被接口接受，已按纯文字出片"
-                sx={{ height: 20, fontSize: 11 }} />
+              <Chip size="small" color="warning" variant="outlined"
+                label={DEGRADED_TEXT[job.degraded] || '参考图未被接口接受，已降低参考强度'}
+                sx={{ height: 20, fontSize: 11, alignSelf: 'flex-start' }} />
             )}
           </Box>
         )}
@@ -125,7 +162,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
-  refImages, firstFrames, onPickFrame,
+  refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll,
 }) {
   const list = Array.isArray(items) ? items : []
   const refList = Array.isArray(refImages) ? refImages : []
@@ -141,7 +178,8 @@ export default function VideoSection({
       <StepTitle num="7">视频生成</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         按镜头逐条生成 mp4。排队和生成需要时间（一条通常 1～3 分钟），可以离开这个页面，回来会接着查进度。
-        每镜可以挂一张场景图或人物定妆图当首帧（第 3/4/5 步拖进去的本地图也会出现在这里）；不挂就是纯文字生成。
+        每镜可以把角色设定图、场景图、道具图一起挂上去（第 3/4/5 步拖进去的本地图也会出现在这里），
+        每张图都会带着自己的名称传给模型，让它知道哪张图对应哪个人、哪个场景、哪件道具。
       </Typography>
 
       {!withPrompt.length ? (
@@ -174,6 +212,10 @@ export default function VideoSection({
               <FormControlLabel sx={{ ml: 0, mr: 0 }}
                 control={<Switch size="small" checked={opt.watermark} onChange={(e) => setOpt((o) => ({ ...o, watermark: e.target.checked }))} />}
                 label={<Typography sx={{ fontSize: 12.5 }}>加水印</Typography>} />
+              <Button size="small" variant="outlined" onClick={onAutoPickAll} disabled={!!busy || !refList.length}
+                sx={{ ml: 0.5, minWidth: 0, fontSize: 11.5 }}>
+                全部按提示词匹配
+              </Button>
             </Box>
             <Chip size="small" variant="outlined" label={`已完成 ${doneCount} / ${list.length}`}
               color={doneCount && doneCount === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
@@ -197,9 +239,10 @@ export default function VideoSection({
               <JobCard key={it.seg_no || i} item={it} index={i}
                 job={jobs?.[String(it.seg_no)]} busy={busy} ready={ready}
                 onStart={onStart} onRedo={onRedo}
-                refs={Array.isArray(refImages) ? refImages : []}
-                frame={(firstFrames || {})[String(it.seg_no)] || ''}
-                onPickFrame={onPickFrame}
+                refs={refList}
+                picked={(shotRefs || {})[String(it.seg_no)] || []}
+                onPickRefs={onPickRefs}
+                onAutoPick={onAutoPick}
                 videoUrl={it.seg_no && jobs?.[String(it.seg_no)]?.file
                   ? videoUrlOf(jobs[String(it.seg_no)].file) : ''} />
             ))}
