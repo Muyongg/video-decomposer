@@ -90,6 +90,8 @@ export const genScenesPrompts = (payload) => post('/api/gen_scenes_prompts', pay
 export const genScenes = (payload) => post('/api/gen_scenes', payload)
 export const genPropsPrompts = (payload) => post('/api/gen_props_prompts', payload)
 export const genProps = (payload) => post('/api/gen_props', payload)
+// 上传视频抽出的关键帧（场景参考图用原片画面还原）
+export const getFrames = () => api('/api/frames')
 
 // 图片地址（img/video 标签走不了 header，用 query 带 SID）
 export const getStoryboardPrompts = () => api('/api/storyboard_prompts')

@@ -24,7 +24,7 @@ import {
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
-  listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest,
+  listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
 } from './core/api.js'
 import {
@@ -287,6 +287,9 @@ export default function App() {
   const [localRefs, setLocalRefs] = useState([])
   const [galBusy, setGalBusy] = useState(false)
   const [assetMeta, setAssetMeta] = useState({ scenes: {}, props: {} })
+  // 场景参考：上传视频抽出的关键帧，以及每个场景当前选中的那一帧（相对路径）
+  const [frames, setFrames] = useState([])
+  const [sceneFrames, setSceneFrames] = useState({})
 
   // 第 6 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
@@ -603,6 +606,7 @@ export default function App() {
     const genApi = kind === 'scenes' ? genScenes : genProps
     const setState = kind === 'scenes' ? setSceneState : setPropState
     const payload = { ...apiPayload(), size: ratio }
+    if (kind === 'scenes') payload.frames = sceneFrames
     await promptsApi(payload) // 自动先生成提示词
     const data = await genApi(payload)
     const imgs = {}
@@ -902,6 +906,34 @@ export default function App() {
     if (active === 4) reloadAssets('props')
   }, [active])
 
+  // 进入第 4 步（场景）时拉一次原片关键帧，供场景图当参考
+  useEffect(() => {
+    if (active !== 3) return
+    getFrames().then((d) => setFrames(d.frames || [])).catch(() => {})
+  }, [active])
+
+  // 拆解结果里每个场景都带了「最能代表它的关键帧序号」，据此预选原片画面
+  useEffect(() => {
+    const rows = Array.isArray(result?.scenes) ? result.scenes : []
+    if (!rows.length || !frames.length) return
+    setSceneFrames((prev) => {
+      const next = { ...prev }
+      let changed = false
+      rows.forEach((r, i) => {
+        const id = String(r.scene_id || r.name || '')
+        if (!id || Object.prototype.hasOwnProperty.call(next, id)) return
+        const n = Number(r.frame || 0)
+        const byIdx = n > 0 ? (frames.find((x) => x.index === n) || frames[n - 1]) : null
+        // 与后端保持一致：固化帧 > 关键帧序号 > 按场景顺序兜底
+        next[id] = frames.some((f) => f.path === r.frame_src)
+          ? r.frame_src
+          : (byIdx ? byIdx.path : (frames[Math.min(i, frames.length - 1)] || {}).path || '')
+        changed = true
+      })
+      return changed ? next : prev
+    })
+  }, [frames, result])
+
   // 进入第 7 步时拉一次可用首帧参考图
   useEffect(() => {
     if (active !== 6 || refImages.length) return
@@ -1051,6 +1083,8 @@ export default function App() {
               hint="拖一张场景图到下面某个场景槽位上，就用它替代 AI 生成的图（原图保留）" />
             <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
               items={result?.scenes} meta={assetMeta.scenes}
+              frames={frames} frameOf={sceneFrames}
+              onPickFrame={(id, path) => setSceneFrames((m) => ({ ...m, [id]: path }))}
               onDropRef={(id, path) => handleAssign('scenes', id, path)}
               onClearRef={(id) => handleClearAssign('scenes', id)}
               onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}

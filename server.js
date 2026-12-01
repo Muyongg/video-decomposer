@@ -104,6 +104,36 @@ async function extractFrames(videoPath, outDir, count) {
   return files.map((f) => fs.readFileSync(path.join(outDir, f)).toString('base64'))
 }
 
+// 本次会话已抽取的视频关键帧（按视频分组），供场景参考图还原原片画面
+function listFrames(dir) {
+  const base = path.join(dir, 'frames')
+  if (!fs.existsSync(base)) return []
+  const out = []
+  for (const v of fs.readdirSync(base).sort()) {
+    const vd = path.join(base, v)
+    let st
+    try { st = fs.statSync(vd) } catch { continue }
+    if (!st.isDirectory()) continue
+    const files = fs.readdirSync(vd).filter((f) => /^frame-\d+\.(jpe?g|png)$/i.test(f)).sort()
+    files.forEach((f, i) => {
+      const n = Number((f.match(/frame-(\d+)/) || [])[1]) || i + 1
+      out.push({ path: `frames/${v}/${f}`, video: v, index: n })
+    })
+  }
+  return out
+}
+
+// 只认 frames/<视频>/frame-N.jpg 这种路径，返回绝对路径（不存在返回空）
+function frameAbs(dir, rel) {
+  const s = String(rel || '')
+  if (!/^frames\/[^/]+\/frame-\d+\.(jpe?g|png)$/i.test(s)) return ''
+  const abs = safePath(dir, s)
+  return fs.existsSync(abs) ? abs : ''
+}
+
+const FRAME_MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' }
+const asDataUri = (abs) => `data:${FRAME_MIME[path.extname(abs).toLowerCase()] || 'image/jpeg'};base64,${fs.readFileSync(abs).toString('base64')}`
+
 const SYSTEM_PROMPT = `你是一名专业视频内容分析师。我会提供一组按时间顺序排列的视频关键帧（图片）。请仅依据画面中可见的信息，对视频做完整拆解，不要编造画面里看不到的内容。
 
 严格返回 JSON（不要用代码块包裹，不要任何解释文字），结构如下：
@@ -111,12 +141,13 @@ const SYSTEM_PROMPT = `你是一名专业视频内容分析师。我会提供一
   "text_report": "完整文字剧本：按时间顺序描述剧情、场景、人物动作与台词",
   "storyboard": [{"seg_no":1,"time_range":"00:00-00:03","plot":"剧情要点","shot":"景别与画面","dialogue":"台词"}],
   "characters": [{"char_id":"C01","name":"角色名或外观代称","appearance":"外貌","clothing":"服装","personality":"气质"}],
-  "scenes": [{"scene_id":"S01","description":"场景描述","environment":"室内外与光线"}],
+  "scenes": [{"scene_id":"S01","description":"场景描述","environment":"室内外与光线","frame":2}],
   "props": [{"prop_id":"P01","name":"道具名","description":"外观与用途"}],
   "dialogue_full": "按顺序列出所有台词，每行：角色名：台词",
   "plot_full": "完整剧情梗概，200 字以内"
 }
-要求：只输出 JSON；字段齐全；数组可为空但键必须存在；char_id/scene_id/prop_id 用 C01/S01/P01 递增编号。`
+要求：只输出 JSON；字段齐全；数组可为空但键必须存在；char_id/scene_id/prop_id 用 C01/S01/P01 递增编号。
+scenes[].frame 填「最能代表这个场景的关键帧序号」（按我给出的图片顺序，从 1 开始）；同一场景出现多帧填最清晰的那一帧；无法判断填 0。`
 
 function parseModelJson(raw) {
   let text = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
@@ -391,6 +422,15 @@ app.post('/api/decompose', wrap(async (req, res) => {
   fillIds(result.characters, 'char_id', 'C')
   fillIds(result.scenes, 'scene_id', 'S')
   fillIds(result.props, 'prop_id', 'P')
+
+  // 把「场景用的关键帧序号」固化成本次视频的具体帧路径，后面生成场景图直接拿来当参考
+  const vBase = path.parse(videoName).name
+  const vFrames = listFrames(dir).filter((x) => x.video === vBase)
+  for (const s of (Array.isArray(result.scenes) ? result.scenes : [])) {
+    const n = Number(s?.frame || 0)
+    const f = n > 0 ? (vFrames.find((x) => x.index === n) || vFrames[n - 1]) : null
+    if (f) s.frame_src = f.path
+  }
   // 换了新剧本，上一版的人物四视图、分镜提示词、视频任务都不再沿用
   for (const f of ['characters.json', 'storyboard_prompts.json', path.join('clips', 'jobs.json')]) {
     try { fs.rmSync(path.join(dir, f), { force: true }) } catch { /* ignore */ }
@@ -549,18 +589,51 @@ app.get('/api/character_image', wrap((req, res) => {
 }))
 
 // ---------- 阶段三B/C：场景、道具 ----------
-function assetPrompts(result, kind, ratio = '16:9') {
+// refIds：这次会用原片画面当参考的场景编号，提示词需要按「还原参考图」来写
+function assetPrompts(result, kind, ratio = '16:9', refIds = new Set()) {
   const rows = Array.isArray(result[kind]) ? result[kind] : []
   const out = {}
   const word = RATIO_WORD[normRatio(ratio)] || RATIO_WORD['16:9']
   rows.forEach((r, i) => {
     const id = r.scene_id || r.prop_id || r.name || `${kind === 'scenes' ? 'S' : 'P'}${String(i + 1).padStart(2, '0')}`
-    const desc = Object.entries(r).filter(([k]) => !['scene_id', 'prop_id'].includes(k)).map(([k, v]) => `${k}：${v}`).join('；')
-    out[id] = kind === 'scenes'
-      ? `空场景概念图，无人物，${r.description || desc}，电影级布光，写实风格，${word}`
-      : `单件道具特写，${r.name || ''} ${r.description || desc}，纯色背景，产品级布光，写实风格，${word}`
+    const desc = Object.entries(r).filter(([k]) => !['scene_id', 'prop_id', 'frame', 'frame_src'].includes(k)).map(([k, v]) => `${k}：${v}`).join('；')
+    if (kind === 'scenes') {
+      const base = r.description || desc
+      out[id] = refIds.has(id)
+        ? `以参考图（视频原画面）为场景基准：保持相同的空间结构、陈设位置、材质、色调与光位，去掉画面中的全部人物并把被遮挡的环境补全，生成可直接用于拍摄的空场景概念图。场景内容：${base}。电影级布光，写实风格，${word}，无人物、无文字、无水印`
+        : `空场景概念图，无人物，${base}，电影级布光，写实风格，${word}`
+    } else {
+      out[id] = `单件道具特写，${r.name || ''} ${r.description || desc}，纯色背景，产品级布光，写实风格，${word}`
+    }
   })
   return out
+}
+
+// 场景 → 原片画面：前端显式指定的优先，其次用拆解时模型标的关键帧序号
+function sceneFrameMap(dir, result, picked = {}) {
+  const frames = listFrames(dir)
+  const map = {}
+  let idx = -1
+  for (const row of (Array.isArray(result.scenes) ? result.scenes : [])) {
+    idx++
+    const id = String(row.scene_id || row.name || '')
+    if (!id) continue
+    const hasPick = picked && Object.prototype.hasOwnProperty.call(picked, id)
+    // 前端显式选过就尊重它（选「不用」就是不参考），否则用拆解时固化的那一帧
+    let rel = hasPick ? String(picked[id] || '') : String(row.frame_src || '')
+    if (!rel && !hasPick) {
+      const n = Number(row.frame || 0)
+      if (n > 0) {
+        const f = frames.find((x) => x.index === n) || frames[n - 1]
+        if (f) rel = f.path
+      }
+    }
+    // 老会话没有 frame 信息：按场景顺序对应关键帧兜底，保证「参考原片」默认成立
+    if (!rel && !hasPick && frames.length) rel = (frames[Math.min(idx, frames.length - 1)] || {}).path || ''
+    const abs = frameAbs(dir, rel)
+    if (abs) map[id] = abs
+  }
+  return map
 }
 
 for (const kind of ['scenes', 'props']) {
@@ -568,21 +641,26 @@ for (const kind of ['scenes', 'props']) {
     const { dir } = sessionDir(req, res)
     const result = readLatest(dir)
     const ratio = normRatio(req.body?.size, kind === 'scenes' ? '16:9' : '1:1')
-    res.json({ ok: true, ratio, prompts: { [kind]: assetPrompts(result, kind, ratio) } })
+    const refIds = kind === 'scenes' ? new Set(Object.keys(sceneFrameMap(dir, result, req.body?.frames))) : new Set()
+    res.json({ ok: true, ratio, prompts: { [kind]: assetPrompts(result, kind, ratio, refIds) } })
   }))
 
   app.post(`/api/gen_${kind}`, wrap(async (req, res) => {
     const { dir } = sessionDir(req, res)
     const cfg = imageCfgFrom(req)
     const ratio = normRatio(req.body?.size, kind === 'scenes' ? '16:9' : '1:1')
-    const prompts = assetPrompts(readLatest(dir), kind, ratio)
+    const result = readLatest(dir)
+    const frameMap = kind === 'scenes' ? sceneFrameMap(dir, result, req.body?.frames) : {}
+    const prompts = assetPrompts(result, kind, ratio, new Set(Object.keys(frameMap)))
     const ids = Object.keys(prompts)
     if (!ids.length) throw new Error(`拆解结果里没有${kind === 'scenes' ? '场景' : '道具'}数据`)
     const outDir = path.join(dir, kind)
     fs.mkdirSync(outDir, { recursive: true })
     const items = {}
     for (const id of ids) {
-      const buf = await genImage(cfg, { prompt: prompts[id], ratio })
+      // 有原片画面就以它为参考，出图更贴近视频里的真实场景；没有就退化为纯文字
+      const reference = frameMap[id] ? asDataUri(frameMap[id]) : undefined
+      const buf = await genImage(cfg, { prompt: prompts[id], reference, ratio })
       // 道具常常只有中文名，文件名必须保留中文，否则会互相覆盖成 ___.png
       const file = `${String(id).replace(/[^\w\-\u4e00-\u9fa5]/g, '_')}.png`
       fs.writeFileSync(path.join(outDir, file), buf)
@@ -593,6 +671,12 @@ for (const kind of ['scenes', 'props']) {
     res.json({ ok: true, ratio, [kind]: items })
   }))
 }
+
+// 上传视频抽出的关键帧清单（场景参考图用）
+app.get('/api/frames', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  res.json({ ok: true, frames: listFrames(dir) })
+}))
 
 app.get('/api/asset_image', wrap((req, res) => {
   const { dir } = sessionDir(req, res)

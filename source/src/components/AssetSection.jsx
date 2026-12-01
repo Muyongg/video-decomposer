@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react'
 import {
   Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  FormControlLabel, IconButton, MenuItem, Select, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material'
 import ImageIcon from '@mui/icons-material/Image'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
@@ -12,6 +12,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIEW_NAMES, SIZE_OPTIONS, aspectOf } from '../core/constants.js'
+import { assetImageUrl } from '../core/api.js'
 import { saveImage, saveImages } from '../core/download.js'
 
 const pad = (i) => String(i + 1).padStart(2, '0')
@@ -344,6 +345,7 @@ export function CharacterViews({
 export function AssetBlock({
   kind, items, meta = {}, state, busy, onGenViews, ratio = '16:9', onRatio,
   onDropRef, onClearRef, onUploadTo,
+  frames = [], frameOf = {}, onPickFrame,
 }) {
   const isScene = kind === 'scenes'
   const label = isScene ? '场景' : '道具'
@@ -372,7 +374,7 @@ export function AssetBlock({
       <StepTitle num={isScene ? '4' : '5'}>{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         {isScene
-          ? '把本地图库里的图拖到下面某个场景槽位上，就能替代 AI 生成的图；空白槽位也可以直接点一下选图上传。'
+          ? '出图会以「原片画面」为基准还原场景：拆解时已自动为每个场景匹配关键帧，也可以在每个槽位上自己换一帧；把本地图拖到槽位上则直接替代 AI 图。'
           : '把本地图库里的图拖到下面某个道具槽位上，就能替代 AI 生成的图；空白槽位也可以直接点一下选图上传。'}
       </Typography>
 
@@ -449,6 +451,28 @@ export function AssetBlock({
                 {isLocal && (
                   <Chip size="small" color="info" label="本地图"
                     sx={{ position: 'absolute', top: 6, left: 6, height: 20, fontSize: 10.5 }} />
+                )}
+
+                {isScene && frames.length > 0 && (
+                  <Box sx={{ px: 0.9, py: 0.5, borderTop: '1px solid #eef2f6', display: 'flex',
+                    alignItems: 'center', gap: 0.5, bgcolor: '#fafcff' }}>
+                    <Typography sx={{ fontSize: 10.5, color: '#64748b', flex: 'none' }}>原片参考</Typography>
+                    <Select size="small" displayEmpty value={frameOf[s.id] || ''}
+                      onChange={(e) => onPickFrame?.(s.id, e.target.value)}
+                      sx={{ fontSize: 10.5, height: 24, flex: 1, minWidth: 0, bgcolor: '#fff',
+                        '& .MuiSelect-select': { py: 0.2, px: 0.7 } }}>
+                      <MenuItem value="" sx={{ fontSize: 11 }}>不用（纯文字）</MenuItem>
+                      {frames.map((f) => (
+                        <MenuItem key={f.path} value={f.path} sx={{ fontSize: 11 }}>
+                          原片 #{f.index}{frames[0]?.video ? ` · ${String(f.video).slice(0, 10)}` : ''}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                    {frameOf[s.id] && (
+                      <Box component="img" src={assetImageUrl(frameOf[s.id])} alt="原片画面"
+                        sx={{ width: 32, height: 18, objectFit: 'cover', borderRadius: 0.5, flex: 'none' }} />
+                    )}
+                  </Box>
                 )}
 
                 <Box sx={{ px: 0.9, py: 0.6, borderTop: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 0.5 }}>
