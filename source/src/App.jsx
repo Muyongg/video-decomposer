@@ -1225,7 +1225,14 @@ export default function App() {
                 </Button>
               </span>
             </Tooltip>
-            <Button size="small" variant="outlined" color="secondary" onClick={loadDemo}>演示数据</Button>
+            <Button variant="outlined" color="secondary" onClick={loadDemo}
+              sx={{
+                minWidth: 0, height: 26, px: 1, py: 0, fontSize: 11, lineHeight: 1.7,
+                borderColor: 'rgba(168,85,247,0.32)', color: 'rgba(126,34,206,0.85)',
+                '&:hover': { borderColor: 'secondary.main', bgcolor: 'rgba(168,85,247,0.05)' },
+              }}>
+              演示数据
+            </Button>
             <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
               <Button size="small" variant="outlined" startIcon={<SettingsIcon />}
                 color={cfg.apiKey ? 'primary' : 'inherit'}
