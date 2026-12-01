@@ -1290,6 +1290,8 @@ app.post('/api/clip/start', wrap(async (req, res) => {
     createdAt: Date.now(), error: '', file: '', degraded, mode,
     refCount: refUsed,
     refSkipped: skipped,
+    // 落盘实际用到的参考图，刷新页面后仍能回看「这条片子参考了哪几张图」
+    refs: refs.slice(0, refUsed).map((r) => ({ path: r.path, role: r.role, name: r.name })),
     refNames: refs.slice(0, refUsed).map((r) => `${r.role}「${r.name}」`),
   }
   writeJobs(dir, jobs)

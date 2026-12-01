@@ -8,6 +8,7 @@ import MovieIcon from '@mui/icons-material/Movie'
 import DownloadIcon from '@mui/icons-material/Download'
 import ReplayIcon from '@mui/icons-material/Replay'
 import { Msg, StepTitle } from './Common.jsx'
+import { assetImageUrl } from '../core/api.js'
 import { VIDEO_RATIOS, VIDEO_RESOLUTIONS } from '../core/constants.js'
 
 // 参考图分组：角色 / 场景 / 道具，每张都会带着自己的名称传给视频模型
@@ -140,6 +141,34 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                 label={DEGRADED_TEXT[job.degraded] || '参考图未被接口接受，已降低参考强度'}
                 sx={{ height: 20, fontSize: 11, alignSelf: 'flex-start' }} />
             )}
+          </Box>
+        )}
+
+        {Array.isArray(job?.refs) && job.refs.length > 0 && (
+          <Box sx={{ border: '1px solid #eef2f7', borderRadius: 1.5, bgcolor: '#fafcff', px: 1, py: 0.75 }}>
+            <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 0.5 }}>
+              本次生成实际参考（{job.refs.length} 张，点图看大图）
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              {job.refs.map((r, i) => (
+                <Tooltip key={`${r.path}-${i}`} title={`${r.role || '参考'} · ${r.name || ''}`}>
+                  <Box component="a" href={assetImageUrl(r.path)} target="_blank" rel="noreferrer"
+                    sx={{ width: 66, textDecoration: 'none', display: 'block' }}>
+                    <Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考图'}
+                      sx={{
+                        width: 66, height: 56, objectFit: 'cover', borderRadius: 1, display: 'block',
+                        border: '1px solid #e2e8f0', bgcolor: '#fff',
+                      }} />
+                    <Typography sx={{
+                      fontSize: 10.5, color: '#64748b', mt: 0.25, lineHeight: 1.35,
+                      display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                    }}>
+                      {r.role ? `${r.role} · ${r.name}` : (r.name || '参考图')}
+                    </Typography>
+                  </Box>
+                </Tooltip>
+              ))}
+            </Box>
           </Box>
         )}
 
