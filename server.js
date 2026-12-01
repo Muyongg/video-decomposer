@@ -1207,6 +1207,43 @@ function refConstraint(refs) {
 
 const REF_MAX = 6
 
+// 视频模型能力表（与前端 constants.js 的 VIDEO_MODELS 对齐，数值取自方舟官方文档）
+// 前端已经按模型收紧过选项，这里再兜一道：旧参数、自定义模型、直接调接口的情况都能对上
+const VIDEO_CAPS = {
+  'doubao-seedance-2-5-260628': { maxDuration: 30, resolutions: ['480p', '720p', '1080p'], refMax: 30 },
+  'doubao-seedance-2-0-260128': { maxDuration: 15, resolutions: ['480p', '720p', '1080p', '4k'], refMax: 9 },
+  'doubao-seedance-2-0-fast-260128': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9 },
+  'doubao-seedance-2-0-mini-260615': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9 },
+}
+const videoCapsOf = (m) => VIDEO_CAPS[String(m || '').trim()] || null
+
+// 把要提交的清晰度/时长/参考图数量压到模型能力范围内，返回实际值与调整说明
+function fitVideoParams(caps, { resolution, duration, refCount }) {
+  const notes = []
+  let res = resolution
+  let dur = duration
+  let count = refCount
+  if (!caps) return { res, dur, count, notes }
+  if (!caps.resolutions.includes(res)) {
+    res = caps.resolutions.includes('720p') ? '720p' : caps.resolutions[0]
+    notes.push(`该模型不支持 ${resolution}，已改用 ${res}`)
+  }
+  // 官方说明：带参考图时不支持 1080p / 4K
+  if (count > 0 && (res === '1080p' || res === '4k')) {
+    res = '720p'
+    notes.push(`带参考图时 ${resolution} 不可用，已改用 720p`)
+  }
+  if (dur > caps.maxDuration) {
+    dur = caps.maxDuration
+    notes.push(`该模型单条最长 ${caps.maxDuration} 秒，已压到 ${dur} 秒`)
+  }
+  if (count > caps.refMax) {
+    notes.push(`该模型最多 ${caps.refMax} 张参考图，超出的已略过`)
+    count = caps.refMax
+  }
+  return { res, dur, count, notes }
+}
+
 // 按降级阶梯构造 content：带标注多图 → 多图无标注 → 单图 → 纯文字
 function buildContent(prompt, refs, mode) {
   const content = []
@@ -1309,16 +1346,28 @@ app.post('/api/clip/start', wrap(async (req, res) => {
     if (uri) refs.push({ uri, role: '参考', name: '首帧', path: firstFrame })
   }
 
+  const caps = videoCapsOf(cfg.videoModel)
+  const fit = fitVideoParams(caps, { resolution, duration, refCount: refs.length })
+  if (fit.count < refs.length) {
+    refs = refs.slice(0, fit.count)
+    skipped += 1
+  }
+  const useRes = fit.res
+  const useDur = fit.dur
+  const notes = fit.notes.slice()
+  if (rawRefs.length > REF_MAX) notes.push(`参考图最多 ${REF_MAX} 张，超出的已略过`)
+
   const { taskId, degraded, mode, refUsed } = await createVideoTask(cfg, {
-    prompt, refs, ratio, duration, resolution,
+    prompt, refs, ratio, duration: useDur, resolution: useRes,
     watermark: !!req.body?.watermark,
     generateAudio: req.body?.generate_audio !== false,
   })
 
   const jobs = readJobs(dir)
   jobs[String(segNo)] = {
-    seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration, resolution,
+    seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration: useDur, resolution: useRes,
     createdAt: Date.now(), error: '', file: '', degraded, mode,
+    notes,
     refCount: refUsed,
     refSkipped: skipped,
     // 落盘实际用到的参考图，刷新页面后仍能回看「这条片子参考了哪几张图」
@@ -1326,7 +1375,7 @@ app.post('/api/clip/start', wrap(async (req, res) => {
     refNames: refs.slice(0, refUsed).map((r) => `${r.role}「${r.name}」`),
   }
   writeJobs(dir, jobs)
-  res.json({ ok: true, seg_no: segNo, taskId, degraded, refUsed, refs: refs.length, skipped })
+  res.json({ ok: true, seg_no: segNo, taskId, degraded, refUsed, refs: refs.length, skipped, notes, resolution: useRes, duration: useDur })
 }))
 
 // 轮询：把已完成的视频下载到本地（官方视频 URL 24 小时过期，必须落地）

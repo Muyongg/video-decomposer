@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
   ListSubheader, Checkbox, ListItemText,
@@ -9,7 +9,7 @@ import DownloadIcon from '@mui/icons-material/Download'
 import ReplayIcon from '@mui/icons-material/Replay'
 import { Msg, StepTitle } from './Common.jsx'
 import { assetImageUrl } from '../core/api.js'
-import { VIDEO_RATIOS, VIDEO_RESOLUTIONS } from '../core/constants.js'
+import { VIDEO_RATIOS, VIDEO_RESOLUTIONS, videoModelOf } from '../core/constants.js'
 
 // 参考图分组：角色 / 场景 / 道具，每张都会带着自己的名称传给视频模型
 const REF_GROUPS = [
@@ -74,7 +74,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <Box className="seg-badge">第 {seg} 镜</Box>
           {meta && <Chip size="small" color={meta.color} label={meta.text} sx={{ height: 22, fontSize: 11.5 }} />}
-          <Chip size="small" variant="outlined" label={`${item.duration || 5} 秒`} sx={{ height: 22, fontSize: 11.5 }} />
+          <Chip size="small" variant="outlined" label={`${job?.duration || item.duration || 5} 秒`} sx={{ height: 22, fontSize: 11.5 }} />
           {job?.resolution && <Chip size="small" variant="outlined" label={job.resolution} sx={{ height: 22, fontSize: 11.5 }} />}
           <Box sx={{ flex: 1 }} />
           {ok && (
@@ -93,6 +93,14 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         </Box>
 
         {running && <LinearProgress className="busy-strip" sx={{ borderRadius: 2, height: 3 }} />}
+
+        {Array.isArray(job?.notes) && job.notes.length > 0 && (
+          <Box sx={{ bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 1, px: 1, py: 0.6 }}>
+            {job.notes.map((n, i) => (
+              <Typography key={i} sx={{ fontSize: 11, color: '#64748b', lineHeight: 1.6 }}>· {n}</Typography>
+            ))}
+          </Box>
+        )}
 
         {refs.length > 0 && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
@@ -191,12 +199,29 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
-  refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll,
+  refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll, videoModel,
 }) {
   const list = Array.isArray(items) ? items : []
   const refList = Array.isArray(refImages) ? refImages : []
   const withPrompt = list.filter((x) => String(x.prompt || '').trim())
   const doneCount = list.filter((x) => jobs?.[String(x.seg_no)]?.status === 'succeeded').length
+  const caps = videoModelOf(videoModel)
+  // 只列出当前模型支持的清晰度，避免选了 1080p 再被接口拒绝
+  const resOpts = VIDEO_RESOLUTIONS.filter((r) => !caps || caps.resolutions.includes(r.key))
+  const overShots = caps ? withPrompt.filter((x) => Number(x.duration || 5) > caps.maxDuration) : []
+
+  // 换了模型后，如果当前清晰度不被支持，自动落到 720p（不支持的档位直接不显示）
+  useEffect(() => {
+    if (!caps) return
+    if (!caps.resolutions.includes(opt.resolution)) {
+      setOpt((o) => ({ ...o, resolution: caps.resolutions.includes('720p') ? '720p' : caps.resolutions[0] }))
+    }
+  }, [caps, opt.resolution, setOpt])
+
+  // 带了参考图的镜头不支持 1080p / 4K，这时提前说一声，别等提交后才发现被降级
+  const hasRefs = Object.values(shotRefs || {}).some((v) => Array.isArray(v) && v.length)
+  const resWillDrop = hasRefs && ['1080p', '4k'].includes(opt.resolution)
+
   const todo = withPrompt.filter((x) => {
     const st = jobs?.[String(x.seg_no)]?.status
     return st !== 'succeeded' && st !== 'queued' && st !== 'running'
@@ -223,8 +248,8 @@ export default function VideoSection({
               还没填 API Key，点右上角「剧本模型」填好就能生成视频。
             </Alert>
           )}
-          <Box className="vid-toolbar">
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 1 }}>
+          <Box className="vid-toolbar" sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', rowGap: 0.75 }}>
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>画幅</Typography>
               <Select size="small" value={opt.ratio} onChange={(e) => setOpt((o) => ({ ...o, ratio: e.target.value }))}
                 sx={{ fontSize: 12.5, minWidth: 118, bgcolor: '#fff' }}>
@@ -233,26 +258,48 @@ export default function VideoSection({
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary', ml: 0.5 }}>清晰度</Typography>
               <Select size="small" value={opt.resolution} onChange={(e) => setOpt((o) => ({ ...o, resolution: e.target.value }))}
                 sx={{ fontSize: 12.5, minWidth: 120, bgcolor: '#fff' }}>
-                {VIDEO_RESOLUTIONS.map((r) => <MenuItem key={r.key} value={r.key} sx={{ fontSize: 12.5 }}>{r.label}</MenuItem>)}
+                {resOpts.map((r) => <MenuItem key={r.key} value={r.key} sx={{ fontSize: 12.5 }}>{r.label}</MenuItem>)}
               </Select>
+              <Tooltip title={caps ? caps.note : '自定义模型，能力未知'}>
+                <Chip size="small" variant="outlined"
+                  label={caps ? caps.label : (videoModel || '未设模型')}
+                  sx={{ height: 22, fontSize: 11, borderColor: '#cbd5e1', color: '#475569' }} />
+              </Tooltip>
               <FormControlLabel sx={{ ml: 0.5, mr: 0 }}
                 control={<Switch size="small" checked={opt.audio} onChange={(e) => setOpt((o) => ({ ...o, audio: e.target.checked }))} />}
                 label={<Typography sx={{ fontSize: 12.5 }}>带声音</Typography>} />
               <FormControlLabel sx={{ ml: 0, mr: 0 }}
                 control={<Switch size="small" checked={opt.watermark} onChange={(e) => setOpt((o) => ({ ...o, watermark: e.target.checked }))} />}
                 label={<Typography sx={{ fontSize: 12.5 }}>加水印</Typography>} />
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', rowGap: 0.75,
+              borderTop: '1px dashed #e2e8f0', pt: 1 }}>
               <Button size="small" variant="outlined" onClick={onAutoPickAll} disabled={!!busy || !refList.length}
-                sx={{ ml: 0.5, minWidth: 0, fontSize: 11.5 }}>
+                sx={{ minWidth: 0, fontSize: 11.5 }}>
                 全部按提示词匹配
               </Button>
+              <Box sx={{ flex: 1 }} />
+              <Chip size="small" variant="outlined" label={`已完成 ${doneCount} / ${list.length}`}
+                color={doneCount && doneCount === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
+              <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
+                onClick={onStartAll} disabled={!!busy || !ready || !todo.length} sx={{ flex: 'none' }}>
+                {pending ? `生成中（${pending} 条）` : `生成剩余 ${todo.length} 镜`}
+              </Button>
             </Box>
-            <Chip size="small" variant="outlined" label={`已完成 ${doneCount} / ${list.length}`}
-              color={doneCount && doneCount === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
-            <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"
-              onClick={onStartAll} disabled={!!busy || !ready || !todo.length} sx={{ flex: 'none' }}>
-              {pending ? `生成中（${pending} 条）` : `生成剩余 ${todo.length} 镜`}
-            </Button>
           </Box>
+
+          {resWillDrop && (
+            <Typography sx={{ fontSize: 11.5, color: '#b45309', mt: 0.75 }}>
+              已选 {opt.resolution}，但带参考图的镜头不支持这个清晰度，提交时会自动按 720p 出片。
+            </Typography>
+          )}
+
+          {overShots.length > 0 && (
+            <Alert severity="info" sx={{ mb: 1.5, py: 0.25, fontSize: 12 }}>
+              {caps.label} 单条最长 {caps.maxDuration} 秒，第 {overShots.map((x) => x.seg_no).join('、')} 镜超长，
+              提交时会自动压到 {caps.maxDuration} 秒。
+            </Alert>
+          )}
 
           {pending > 0 && (
             <Box className="busy-strip-wrap">

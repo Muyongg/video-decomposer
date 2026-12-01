@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Box, Container, Typography, Tabs, Tab, Button, Snackbar, Alert,
   LinearProgress, Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
-  FormControlLabel, Checkbox,
+  FormControlLabel, Checkbox, Select, MenuItem,
 } from '@mui/material'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
@@ -29,7 +29,7 @@ import {
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
-  VIDEO_RATIOS, VIDEO_RESOLUTIONS, aspectOf,
+  VIDEO_RATIOS, VIDEO_RESOLUTIONS, VIDEO_MODELS, videoModelOf, aspectOf,
 } from './core/constants.js'
 
 const STEPS = ['上传并拆解', '拆解结果', '人物设定图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
@@ -265,6 +265,11 @@ export default function App() {
   const [imgSeparate, setImgSeparate] = useState(() => !!storedImgKey.get() || !!readSavedCfg().imageBaseUrl)
   const [vidSeparate, setVidSeparate] = useState(() =>
     !!storedVidKey.get() || !!readSavedCfg().videoBaseUrl)
+  // 视频模型是预置档位还是自定义：存过的模型名不在预置表里就进自定义态
+  const [vidCustom, setVidCustom] = useState(() => {
+    const v = readSavedCfg().videoModel || VIDEO_MODEL
+    return !videoModelOf(v)
+  })
   const [showConfig, setShowConfig] = useState('') // '' 关闭 / 'text' 剧本模型 / 'image' 出图模型
   const [keyError, setKeyError] = useState('')
   const [imgError, setImgError] = useState('')
@@ -801,8 +806,9 @@ export default function App() {
       const d = await clipStart(clipPayload(it))
       const deg = { nolabel: '，接口不接受逐图标注，已按顺序带图', single: '，接口只收 1 张，已按第一张参考生成', text: '，参考图未被接口接受，已改用纯文字生成' }[d.degraded] || ''
       const skip = d.skipped ? `，${d.skipped} 张因体积过大未带` : ''
+      const fit = (Array.isArray(d.notes) && d.notes.length) ? `；${d.notes.join('；')}` : ''
       setVideoState({
-        msg: `第 ${segNo} 镜已提交（带 ${d.refUsed ?? 0} 张参考图${skip}）${deg}，等待出片…`,
+        msg: `第 ${segNo} 镜已提交（带 ${d.refUsed ?? 0} 张参考图${skip}）${deg}${fit}，等待出片…`,
         kind: 'ok',
       })
       markDone(6)
@@ -1214,6 +1220,7 @@ export default function App() {
           onAutoPickAll={handleAutoPickAll}
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
+          videoModel={cfg.videoModel.trim()}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />
       default: return null
     }
@@ -1259,7 +1266,7 @@ export default function App() {
             </Tooltip>
             <Tooltip title={
               `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
-              `视频：${cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
+              `视频：${videoModelOf(cfg.videoModel)?.label || cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
             }>
               <Button size="small" variant="outlined" startIcon={<AutoAwesomeIcon />}
                 sx={{ color: '#b45309', borderColor: '#fcd9a4', '&:hover': { borderColor: '#f0b768', bgcolor: '#fffaf2' } }}
@@ -1461,9 +1468,51 @@ export default function App() {
               onChange={(e) => { setCfg((c) => ({ ...c, imageModel: e.target.value })); if (imgError) setImgError('') }}
               error={!!imgError} helperText={imgError || '默认已填豆包 Seedream'} />
             <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
-            <TextField size="small" label="视频模型名（第 7 步用）" fullWidth value={cfg.videoModel}
-              onChange={(e) => setCfg((c) => ({ ...c, videoModel: e.target.value }))}
-              helperText="豆包 Seedance，默认已填；换平台就填那边的模型名" />
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>
+                  视频模型（第 7 步用）
+                </Typography>
+                <Tooltip title="都是方舟协议。切档位只改模型名，地址和 Key 不变。">
+                  <Typography sx={{ fontSize: 11, color: '#b6c2d1', cursor: 'help' }}>?</Typography>
+                </Tooltip>
+              </Box>
+              <Select size="small" fullWidth value={vidCustom ? '__custom' : cfg.videoModel}
+                onChange={(e) => {
+                  const v = e.target.value
+                  if (v === '__custom') { setVidCustom(true); return }
+                  setVidCustom(false)
+                  setCfg((c) => ({ ...c, videoModel: v }))
+                }}
+                sx={{ fontSize: 13, bgcolor: '#fff' }}>
+                {VIDEO_MODELS.map((m) => (
+                  <MenuItem key={m.key} value={m.key} sx={{ fontSize: 13, display: 'block', py: 0.75 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{m.label}</Typography>
+                      {m.tag && (
+                        <Box sx={{ fontSize: 10, px: 0.6, py: 0.1, borderRadius: 0.75,
+                          bgcolor: m.tag === '默认' ? '#eff6ff' : '#f1f5f9',
+                          color: m.tag === '默认' ? '#2563eb' : '#64748b' }}>{m.tag}</Box>
+                      )}
+                    </Box>
+                    <Typography sx={{ fontSize: 11, color: '#94a3b8', mt: 0.25 }}>{m.note}</Typography>
+                  </MenuItem>
+                ))}
+                <MenuItem value="__custom" sx={{ fontSize: 13 }}>自定义模型名 / 接入点 ID</MenuItem>
+              </Select>
+              {vidCustom ? (
+                <TextField size="small" fullWidth value={cfg.videoModel} autoFocus
+                  onChange={(e) => setCfg((c) => ({ ...c, videoModel: e.target.value }))}
+                  placeholder="例如 doubao-seedance-2-5-260628 或 ep-xxxx"
+                  helperText="填方舟这边的模型 ID 或接入点 ID，协议不变" />
+              ) : (
+                <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  {videoModelOf(cfg.videoModel)
+                    ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在第 7 步按这个模型收紧`
+                    : '当前是自定义模型，能力未知，第 7 步不会自动收紧参数'}
+                </Typography>
+              )}
+            </Box>
             <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
             <Box sx={{ border: '1px dashed', borderColor: vidSeparate ? '#a8c7f0' : '#e6ebf2',
               bgcolor: vidSeparate ? '#f6faff' : 'transparent', borderRadius: 2, p: 1.5 }}>
