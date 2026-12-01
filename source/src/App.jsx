@@ -849,10 +849,8 @@ export default function App() {
       const d = await uploadLocalRef({ name: file.name.replace(/\.[^.]+$/, '').slice(0, 40), data })
       await refreshLocalRefs()
       await assignRef({ kind, id, path: d.image.path })
-      if (kind === 'characters') { await reloadCharViews(); markDone(2) } else {
-        await reloadAssets(kind)
-        markDone(kind === 'scenes' ? 3 : 4)
-      }
+      await reloadAssets(kind)
+      markDone(kind === 'scenes' ? 3 : 4)
       setRefImages([])
       notify(`已把 ${file.name} 放到 ${id}`)
     } catch (e) {
@@ -860,13 +858,6 @@ export default function App() {
     } finally {
       setGalBusy(false)
     }
-  }
-
-  const reloadCharViews = async () => {
-    const d = await listCharacters().catch(() => ({ characters: [] }))
-    const cs = d.characters || []
-    setCharacters(cs)
-    setCharViews(viewsFromStored(cs))
   }
 
   const reloadAssets = async (kind) => {
@@ -889,10 +880,8 @@ export default function App() {
   const handleAssign = async (kind, id, path) => {
     try {
       await assignRef({ kind, id, path })
-      if (kind === 'characters') { await reloadCharViews(); markDone(2) } else {
-        await reloadAssets(kind)
-        markDone(kind === 'scenes' ? 3 : 4)
-      }
+      await reloadAssets(kind)
+      markDone(kind === 'scenes' ? 3 : 4)
       setRefImages([]) // 让第 7 步重新拉一次，新指派的图立刻可选
       notify(`已把这张本地图指派给 ${id}`)
     } catch (e) { notify(`指派失败：${e.message}`, 'error') }
@@ -901,7 +890,7 @@ export default function App() {
   const handleClearAssign = async (kind, id) => {
     try {
       await clearAssignedRef(kind, id)
-      if (kind === 'characters') await reloadCharViews(); else await reloadAssets(kind)
+      await reloadAssets(kind)
       setRefImages([])
       notify('已改回 AI 生成的图')
     } catch (e) { notify(`撤销失败：${e.message}`, 'error') }
@@ -1050,17 +1039,9 @@ export default function App() {
           onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta} />
       case 2:
         return (
-          <>
-            <LocalGallery images={localRefs} busy={galBusy}
-              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-              hint="拖一张定妆照到下面某个角色卡片上，就用它替代 AI 设定图（原图保留，可随时切回）" />
-            <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
-              onGenOne={handleCharViews} onGenAll={handleGenAllChars}
-              busy={busy} busyId={charBusyId} state={charState} generated={charViews}
-              onDropRef={(id, path) => handleAssign('characters', id, path)}
-              onClearRef={(id) => handleClearAssign('characters', id)}
-              onUploadTo={(id, f) => handleUploadToSlot('characters', id, f)} />
-          </>
+          <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
+            onGenOne={handleCharViews} onGenAll={handleGenAllChars}
+            busy={busy} busyId={charBusyId} state={charState} generated={charViews} />
         )
       case 3:
         return (

@@ -427,13 +427,6 @@ app.get('/api/result', wrap((req, res) => {
 
 app.get('/api/characters', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
-  const ov = readOverrides(dir)
-  // 被指派了本地图的角色，额外挂一个「本地图」视图，UI 直接显示出来
-  const withLocal = (list) => list.map((c) => {
-    const o = ov[ovKey('characters', String(c.char_id || ''))]
-    if (!o) return c
-    return { ...c, local: o.path, localName: o.name || '', views: { ...(c.views || {}), 本地图: o.path } }
-  })
   const latest = path.join(dir, 'latest.json')
   let result = {}
   if (fs.existsSync(latest)) {
@@ -448,10 +441,10 @@ app.get('/api/characters', wrap((req, res) => {
         const base = (result.characters || []).find((y) => y.char_id === x.char_id) || {}
         return { ...base, ...x }
       })
-      return res.json({ ok: true, characters: withLocal(merged) })
+      return res.json({ ok: true, characters: merged })
     } catch { /* ignore */ }
   }
-  res.json({ ok: true, characters: withLocal(Array.isArray(result.characters) ? result.characters : []) })
+  res.json({ ok: true, characters: Array.isArray(result.characters) ? result.characters : [] })
 }))
 
 app.get('/api/storyboard', wrap((req, res) => {
@@ -664,27 +657,18 @@ app.get('/api/ref_images', wrap((req, res) => {
   const cDir = path.join(dir, 'characters')
   if (fs.existsSync(cDir)) {
     for (const d of fs.readdirSync(cDir).sort()) {
-      const hasSheet = fs.existsSync(path.join(cDir, d, 'sheet.png'))
-      const o = ov[ovKey('characters', d)]
-      if (!hasSheet && !o) continue
+      if (!fs.existsSync(path.join(cDir, d, 'sheet.png'))) continue
       const nm = charName[d] || ''
-      if (o) {
-        used.add(ovKey('characters', d))
-        images.push({ path: o.path, kind: '人物', id: d, label: `人物 ${nm || d} 定妆 · 本地图` })
-      } else {
-        images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, label: `人物 ${nm || d} 定妆` })
-      }
+      images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, label: `人物 ${nm || d} 定妆` })
     }
   }
 
-  // 只指派了本地图、还没有 AI 生成图的，也要出现在列表里
+  // 只指派了本地图、还没有 AI 生成图的，也要出现在列表里（人物已不支持本地图，跳过）
   for (const [k, v] of Object.entries(ov)) {
     if (used.has(k)) continue
     const [kd, id] = k.split(':')
     if (kd === 'scenes') {
       images.push({ path: v.path, kind: '场景', id, label: `场景 ${id} · 本地图` })
-    } else if (kd === 'characters') {
-      images.push({ path: v.path, kind: '人物', id, label: `人物 ${charName[id] || id} 定妆 · 本地图` })
     }
   }
 
@@ -772,6 +756,7 @@ app.post('/api/assign_ref', wrap((req, res) => {
   const id = safeId(req.body?.id)
   const src = String(req.body?.path || '')
   if (!REF_KINDS_ALLOWED.includes(kind)) throw new Error('kind 参数无效')
+  if (kind === 'characters') throw new Error('人物设定图不再支持本地图，请直接生成')
   if (!id) throw new Error('缺少角色/场景/道具编号')
   const base = path.basename(src)
   if (!base || base !== src.replace(/^localrefs\//, '')) throw new Error('只能指派图库里的图')

@@ -10,7 +10,6 @@ import CloseIcon from '@mui/icons-material/Close'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
-import UploadFileIcon from '@mui/icons-material/UploadFile'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIEW_NAMES, SIZE_OPTIONS, aspectOf } from '../core/constants.js'
 import { saveImage, saveImages } from '../core/download.js'
@@ -210,10 +209,8 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
 
 export function CharacterViews({
   characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {},
-  onDropRef, onClearRef, onUploadTo,
 }) {
   const [promptOpen, setPromptOpen] = useState(false)
-  const fileRef = useRef(null)
   const idOf = (c, i) => c.char_id || String(i)
   const nameOf = (c, i) => c?.name || `角色 ${i + 1}`
   const list = characters.map((c, i) => ({ id: idOf(c, i), name: nameOf(c, i) }))
@@ -231,17 +228,7 @@ export function CharacterViews({
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         每个角色出一张 16:9 横向四宫格：左上全身正面、右上全身正侧面、左下全身背面、右下紧致面部特写；
         纯色中性中灰影棚背景（#808080），四个画面严格等比对齐。
-        已经有定妆照的，把本地图库里的图直接拖到角色卡片上，或用下面的「上传本地图」按钮。
       </Typography>
-
-      {onUploadTo && (
-        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            e.target.value = ''
-            if (f && charId) onUploadTo(charId, f)
-          }} />
-      )}
 
       {!characters.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
@@ -266,9 +253,8 @@ export function CharacterViews({
               const on = x.id === charId
               const done = doneIds.includes(x.id)
               const working = busy && busyId === x.id
-              const hasLocal = !!generated[x.id]?.images?.['本地图']
               return (
-                <DropBox key={x.id} onDrop={(path) => onDropRef?.(x.id, path)}
+                <Box key={x.id}
                   onClick={() => !busy && setCharId(x.id)}
                   className="role-card fade-in"
                   style={{ animationDelay: `${list.findIndex((y) => y.id === x.id) * 50}ms` }}
@@ -285,10 +271,10 @@ export function CharacterViews({
                     <Box className={working ? 'dot-working' : ''} sx={{ width: 5, height: 5, borderRadius: '50%',
                       bgcolor: working ? '#f59e0b' : done ? '#10b981' : '#cbd5e1' }} />
                     <Typography sx={{ fontSize: 10.5, color: working ? '#b45309' : done ? '#047857' : '#94a3b8' }}>
-                      {working ? '生成中…' : hasLocal ? '用本地图' : done ? `已出图 ${Object.keys(generated[x.id].images).length} 张` : '未出图'}
+                      {working ? '生成中…' : done ? `已出图 ${Object.keys(generated[x.id].images).length} 张` : '未出图'}
                     </Typography>
                   </Box>
-                </DropBox>
+                </Box>
               )
             })}
           </Box>
@@ -302,27 +288,9 @@ export function CharacterViews({
               onClick={() => onGenAll(remain.map((x) => x.id))} sx={{ minWidth: 180 }}>
               {!remain.length ? '全部人物已出图' : `生成剩下 ${remain.length} 个角色`}
             </Button>
-            {onUploadTo && (
-              <Button variant="outlined" color="info" disabled={busy || !charId} className="btn-lift"
-                startIcon={<UploadFileIcon />} onClick={() => fileRef.current?.click()} sx={{ minWidth: 160 }}>
-                上传 {curName || '该角色'} 的本地图
-              </Button>
-            )}
           </Box>
 
           <Msg text={state.msg} kind={state.kind} />
-
-          {cur?.images?.['本地图'] && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5, p: 1.25, borderRadius: 2,
-              bgcolor: '#f0f9ff', border: '1px solid #bae6fd' }}>
-              <Typography sx={{ fontSize: 12, color: '#0369a1', flex: 1 }}>
-                {curName} 当前用的是你上传的本地图，AI 设定图仍保留在下面。
-              </Typography>
-              <Button size="small" variant="outlined" sx={{ flex: 'none' }} onClick={() => onClearRef?.(charId)}>
-                改回 AI 图
-              </Button>
-            </Box>
-          )}
 
           {cur?.fixedDesc && (
             <Box sx={{ mt: 1.5, p: 1.5, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2, fontSize: 12 }}>
