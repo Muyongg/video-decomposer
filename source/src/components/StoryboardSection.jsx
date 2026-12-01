@@ -91,10 +91,26 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
 
 export default function StoryboardSection({
   items, style, setStyle, rule, setRule, busy, busyId,
-  onChangeItem, onGenAll, onGenOne, onSave, onCopy, msg, kind,
+  onChangeItem, onGenAll, onGenOne, onSave, onCopy, msg, kind, meta,
 }) {
   const list = Array.isArray(items) ? items : []
   const done = list.filter((x) => String(x.prompt || '').trim()).length
+  const isDemo = !!meta?.demo
+
+  const fmtTime = (ts) => {
+    const d = new Date(Number(ts))
+    if (Number.isNaN(d.getTime())) return ''
+    const p = (n) => String(n).padStart(2, '0')
+    return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  }
+  const SOURCE_TEXT = {
+    ai: 'AI 逐镜生成',
+    'ai-single': 'AI 单镜重生成',
+    manual: '手动编辑后保存',
+    legacy: '旧版本保存（无时间戳）',
+  }
+  const savedLabel = meta?.savedAt ? fmtTime(meta.savedAt) : ''
+  const sourceLabel = SOURCE_TEXT[meta?.source] || ''
 
   return (
     <Box>
@@ -106,6 +122,20 @@ export default function StoryboardSection({
           : '当前「标准」档每镜 60～120 字的一段连续描述，速度快、省 token，适合先看整体节奏。'}
         生成后可以逐条改，改完记得保存。
       </Typography>
+
+      {isDemo ? (
+        <Alert severity="warning" sx={{ mb: 1.5, py: 0.25, fontSize: 12.5 }}>
+          当前是<b>演示数据预览</b>：内容来自程序内置示例，不是你生成的结果，也不会写入任何记录。要真正生成请点「全部重新生成」。
+        </Alert>
+      ) : savedLabel ? (
+        <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 1.25 }}>
+          读取自 {savedLabel} 保存的记录{sourceLabel ? ` · ${sourceLabel}` : ''}
+        </Typography>
+      ) : meta?.source === 'legacy' ? (
+        <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 1.25 }}>
+          这份是旧版本保存的记录，没有记录保存时间
+        </Typography>
+      ) : null}
 
       {!list.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
@@ -141,11 +171,13 @@ export default function StoryboardSection({
             </Box>
 
             <Box className="sb-row sb-row-actions">
-              <Chip size="small" variant="outlined" label={`已生成 ${done} / ${list.length}`}
-                color={done === list.length ? 'success' : 'default'} sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
+              <Chip size="small" variant="outlined"
+                label={isDemo ? `演示 ${list.length} 条 · 未保存` : `已生成 ${done} / ${list.length}`}
+                color={isDemo ? 'warning' : (done === list.length ? 'success' : 'default')}
+                sx={{ height: 24, fontSize: 11.5, flex: 'none' }} />
               <Box sx={{ flex: 1 }} />
               <Button size="small" variant="outlined" startIcon={<SaveIcon sx={{ fontSize: 16 }} />}
-                onClick={onSave} disabled={busy || !done} sx={{ flex: 'none' }}>
+                onClick={onSave} disabled={busy || !done || isDemo} sx={{ flex: 'none' }}>
                 保存修改
               </Button>
               <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />} className="btn-lift"

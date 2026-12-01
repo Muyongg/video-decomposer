@@ -298,6 +298,8 @@ export default function App() {
   const [sbBusy, setSbBusy] = useState(false)
   const [sbBusyId, setSbBusyId] = useState(0)
   const [sbState, setSbState] = useState({ msg: '', kind: '' })
+  // 这批提示词的来源：读盘记录的时间与方式，或演示数据
+  const [sbMeta, setSbMeta] = useState({ savedAt: 0, source: '', demo: false })
 
   // 第 7 步：视频生成
   const [clipJobs, setClipJobs] = useState({})
@@ -494,11 +496,13 @@ export default function App() {
       ...s, duration: [6, 8, 8, 6][i] || 6, prompt: sbEg[i] || '',
     }))
     setSbItems(demoSb)
-    setSbState({ msg: '演示数据：4 条分镜提示词已生成，可逐条修改', kind: 'ok' })
+    setSbMeta({ savedAt: 0, source: 'demo', demo: true })
+    setSbState({ msg: '演示数据：4 条分镜提示词（仅预览，不会写入记录）', kind: 'ok' })
     setClipJobs({})
-    setDone({ 0: true, 1: true, 2: true, 3: true, 4: true, 5: true })
+    // 演示数据只标「已拿到拆解结果」，不假装后面每一步都真实跑过
+    setDone({ 0: true, 1: true })
     setActive(1)
-    notify('已载入演示数据（剧本按「进阶规范」排版，可在第一步切换规范对比）')
+    notify('已载入演示数据：仅用于预览界面，不会写入任何记录')
   }
 
   // 拆解（全流程会复用它）
@@ -638,9 +642,11 @@ export default function App() {
       const d = await getStoryboardPrompts()
       if (Array.isArray(d.items) && d.items.length) {
         setSbItems(d.items)
+        setSbMeta({ savedAt: Number(d.savedAt) || 0, source: String(d.source || ''), demo: false })
         if (d.items.some((x) => String(x.prompt || '').trim())) markDone(5)
         return
       }
+      setSbMeta({ savedAt: 0, source: '', demo: false })
       // 还没生成过：先用分镜表铺一份空壳，方便看清有几镜
       const sb = await getStoryboard()
       const segs = sb.segments || []
@@ -657,6 +663,7 @@ export default function App() {
     try {
       const d = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule, seg_no: segNo || undefined })
       setSbItems(d.items || [])
+      setSbMeta({ savedAt: Number(d.savedAt) || Date.now(), source: String(d.source || 'ai'), demo: false })
       markDone(5)
       setSbState({ msg: segNo ? `第 ${segNo} 镜已重新生成` : `已生成 ${d.items.length} 条提示词，可逐条修改后保存`, kind: 'ok' })
       refreshUsage()
@@ -669,8 +676,13 @@ export default function App() {
   }
 
   const handleSbSave = async () => {
+    if (sbMeta.demo) {
+      setSbState({ msg: '当前是演示数据，不会写入记录；请先点「全部重新生成」生成真实提示词', kind: 'err' })
+      return
+    }
     try {
-      await saveStoryboardPrompts({ items: sbItems })
+      const d = await saveStoryboardPrompts({ items: sbItems, demo: false })
+      setSbMeta({ savedAt: Number(d.savedAt) || Date.now(), source: String(d.source || 'manual'), demo: false })
       notify('提示词已保存')
     } catch (e) {
       setSbState({ msg: `保存失败：${e.message}`, kind: 'err' })
@@ -1170,6 +1182,7 @@ export default function App() {
           items={sbItems} style={sbStyle} setStyle={setSbStyle}
           rule={sbRule} setRule={setSbRule}
           busy={sbBusy} busyId={sbBusyId}
+          meta={sbMeta}
           onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
           onSave={handleSbSave} onCopy={copy}
           msg={sbState.msg} kind={sbState.kind} />

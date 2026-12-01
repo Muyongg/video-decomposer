@@ -945,6 +945,25 @@ app.get('/api/usage', wrap((req, res) => {
 // ---------- 阶段五：分镜表 → 视频生成提示词 ----------
 const SB_PROMPTS = 'storyboard_prompts.json'
 
+// 存盘统一带元信息 { savedAt, source, items }，便于前端标明「这份记录是什么时候、怎么来的」
+// 兼容早期只存纯数组的文件
+function readSbPrompts(dir) {
+  const raw = readJsonFile(path.join(dir, SB_PROMPTS), null)
+  if (!raw) return { items: [], savedAt: 0, source: '' }
+  if (Array.isArray(raw)) return { items: raw, savedAt: 0, source: 'legacy' }
+  return {
+    items: Array.isArray(raw.items) ? raw.items : [],
+    savedAt: Number(raw.savedAt) || 0,
+    source: String(raw.source || ''),
+  }
+}
+
+function writeSbPrompts(dir, items, source) {
+  const payload = { savedAt: Date.now(), source: String(source || 'manual'), items }
+  fs.writeFileSync(path.join(dir, SB_PROMPTS), JSON.stringify(payload, null, 2), 'utf8')
+  return payload
+}
+
 // 分镜提示词档位：basic 轻量（60～120 字一段）｜seedance25 文字分镜脚本（五字段，280～450 字）
 const SB_RULES = ['basic', 'seedance25']
 const SB_VIDEO_RULE_FILE = path.join(SKILLS_DIR, 'video', 'storyboard-seedance25.md')
@@ -1081,8 +1100,8 @@ function mergeStoryboardPrompts(segs, arr) {
 
 app.get('/api/storyboard_prompts', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
-  const items = readJsonFile(path.join(dir, SB_PROMPTS), [])
-  res.json({ ok: true, items: Array.isArray(items) ? items : [] })
+  const sb = readSbPrompts(dir)
+  res.json({ ok: true, items: sb.items, savedAt: sb.savedAt, source: sb.source })
 }))
 
 app.post('/api/storyboard_prompts', wrap(async (req, res) => {
@@ -1106,19 +1125,20 @@ app.post('/api/storyboard_prompts', wrap(async (req, res) => {
   const next = mergeStoryboardPrompts(target, parseModelArray(out.text))
 
   // 单镜重生成：与已有结果合并，不动其他镜头
-  const file = path.join(dir, SB_PROMPTS)
-  const prev = readJsonFile(file, [])
+  const prev = readSbPrompts(dir).items
   let items = next
   if (onlySeg) {
     const base = Array.isArray(prev) && prev.length ? prev : mergeStoryboardPrompts(segs, [])
     items = base.map((it) => next.find((n) => Number(n.seg_no) === Number(it.seg_no)) || it)
   }
-  fs.writeFileSync(file, JSON.stringify(items, null, 2), 'utf8')
-  res.json({ ok: true, items, usage: out.usage, partial: !!onlySeg })
+  const saved = writeSbPrompts(dir, items, onlySeg ? 'ai-single' : 'ai')
+  res.json({ ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source, usage: out.usage, partial: !!onlySeg })
 }))
 
 app.post('/api/storyboard_prompt_save', wrap((req, res) => {
   const { dir } = sessionDir(req, res)
+  // 演示数据只用于界面预览，任何情况下都不落盘，避免被当成真实结果继续往下跑
+  if (req.body?.demo) throw new Error('当前是演示数据，不会写入记录；请先生成真实提示词再保存')
   const items = Array.isArray(req.body?.items) ? req.body.items : []
   if (!items.length) throw new Error('没有要保存的内容')
   const clean = items.map((it) => ({
@@ -1130,8 +1150,8 @@ app.post('/api/storyboard_prompt_save', wrap((req, res) => {
     duration: Math.max(4, Math.min(30, Number(it.duration) || 5)),
     prompt: String(it.prompt || '').trim(),
   }))
-  fs.writeFileSync(path.join(dir, SB_PROMPTS), JSON.stringify(clean, null, 2), 'utf8')
-  res.json({ ok: true, items: clean })
+  const saved = writeSbPrompts(dir, clean, 'manual')
+  res.json({ ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source })
 }))
 
 // ---------- 阶段六：视频生成（Seedance 异步任务） ----------
