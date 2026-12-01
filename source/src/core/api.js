@@ -128,9 +128,10 @@ const makeStore = (name) => ({
   },
 })
 
-// 剧本/拆解用的 Key，和出图用的 Key 分开存：两边可能是不同平台的账号
+// 剧本/拆解用的 Key，出图、视频各自也可以有独立 Key：三家可能不在同一个平台
 export const storedKey = makeStore('vd_api_key')
 export const storedImgKey = makeStore('vd_image_api_key')
+export const storedVidKey = makeStore('vd_video_api_key')
 // 非密钥类配置（地址、模型名）单独存一份，刷新后不会出现「有 Key 没地址」的错配
 export const storedCfg = makeStore('vd_cfg')
 

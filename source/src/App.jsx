@@ -25,7 +25,7 @@ import {
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
-  imageUrl, assetImageUrl, storedKey, storedImgKey, storedCfg,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg,
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
@@ -255,12 +255,16 @@ export default function App() {
       imageModel: saved.imageModel || INITIAL_CFG.imageModel,
       videoModel: saved.videoModel || INITIAL_CFG.videoModel,
       imageBaseUrl: saved.imageBaseUrl || '',
+      videoBaseUrl: saved.videoBaseUrl || '',
       apiKey: storedKey.get(),
       imageApiKey: storedImgKey.get(),
+      videoApiKey: storedVidKey.get(),
     }
   })
   const [rememberKey, setRememberKey] = useState(() => !!storedKey.get() || !!storedCfg.get())
   const [imgSeparate, setImgSeparate] = useState(() => !!storedImgKey.get() || !!readSavedCfg().imageBaseUrl)
+  const [vidSeparate, setVidSeparate] = useState(() =>
+    !!storedVidKey.get() || !!readSavedCfg().videoBaseUrl)
   const [showConfig, setShowConfig] = useState('') // '' 关闭 / 'text' 剧本模型 / 'image' 出图模型
   const [keyError, setKeyError] = useState('')
   const [imgError, setImgError] = useState('')
@@ -349,6 +353,7 @@ export default function App() {
         imageModel: cfg.imageModel.trim(),
         videoModel: cfg.videoModel.trim(),
         imageBaseUrl: imgSeparate ? cfg.imageBaseUrl.trim() : '',
+        videoBaseUrl: vidSeparate ? cfg.videoBaseUrl.trim() : '',
       }))
     } else {
       storedKey.clear()
@@ -371,22 +376,35 @@ export default function App() {
       notify('出图换了平台，但没填 Key', 'error')
       return
     }
+    const vb = cfg.videoBaseUrl.trim()
+    const vk = cfg.videoApiKey.trim()
+    if (vidSeparate && vb && !vk) {
+      setImgError('视频换了地址却留空 Key，会拿图片那套 Key 去试，多半认证不过')
+      notify('视频换了平台，但没填 Key', 'error')
+      return
+    }
     setImgError('')
     if (rememberKey) {
       if (imgSeparate && ik) storedImgKey.set(ik)
       else storedImgKey.clear()
+      if (vidSeparate && vk) storedVidKey.set(vk)
+      else storedVidKey.clear()
       storedCfg.set(JSON.stringify({
         baseUrl: cfg.baseUrl.trim(),
         model: cfg.model.trim(),
         imageModel: cfg.imageModel.trim(),
         videoModel: cfg.videoModel.trim(),
         imageBaseUrl: imgSeparate ? ib : '',
+        videoBaseUrl: vidSeparate ? vb : '',
       }))
     } else {
       storedImgKey.clear()
+      storedVidKey.clear()
     }
     closeConfig()
-    notify(imgSeparate ? '出图模型已保存（用独立平台）' : '出图模型已保存（共用剧本的地址和 Key）')
+    const imgNote = imgSeparate ? '出图用独立平台' : '出图共用剧本的地址和 Key'
+    const vidNote = vidSeparate ? '视频用独立平台' : '视频共用出图的地址和 Key'
+    notify(`已保存：${imgNote}，${vidNote}`)
   }
 
   // 两个弹框共用的「记住本机」区块
@@ -404,10 +422,10 @@ export default function App() {
           ? '已经勾选了：地址、模型和 Key 都会被这台电脑记住，下次打开网页自动填好，不用再输一遍。⚠️ 用这台电脑的其他人打开这个网页，也能看到你的 Key —— 所以只建议在自己的电脑上勾。'
           : '没勾选：这些只在这一页有效，网页一关就没了，下次打开要重新填。'}
       </Typography>
-      {rememberKey && (storedKey.get() || storedImgKey.get() || storedCfg.get()) && (
+      {rememberKey && (storedKey.get() || storedImgKey.get() || storedVidKey.get() || storedCfg.get()) && (
         <Button size="small" color="error" sx={{ mt: 1 }} onClick={() => {
-          storedKey.clear(); storedImgKey.clear(); storedCfg.clear()
-          setRememberKey(false); setImgSeparate(false)
+          storedKey.clear(); storedImgKey.clear(); storedVidKey.clear(); storedCfg.clear()
+          setRememberKey(false); setImgSeparate(false); setVidSeparate(false)
           setCfg((c) => ({
             ...INITIAL_CFG, frameCount: c.frameCount, skill: c.skill, sysPrompt: c.sysPrompt,
           }))
@@ -434,6 +452,8 @@ export default function App() {
     video_model: cfg.videoModel.trim(),
     image_base_url: cfg.imageBaseUrl.trim(),
     image_api_key: cfg.imageApiKey.trim(),
+    video_base_url: cfg.videoBaseUrl.trim(),
+    video_api_key: cfg.videoApiKey.trim(),
   })
 
   useEffect(() => {
@@ -694,13 +714,10 @@ export default function App() {
 
   // ---------- 第 7 步：视频生成 ----------
   const pollOnce = useCallback(async () => {
-    if (!cfg.apiKey.trim()) return
+    // 视频可能用独立平台的 Key，只要三套里有任意一个 Key 就继续轮询
+    if (!cfg.apiKey.trim() && !cfg.imageApiKey.trim() && !cfg.videoApiKey.trim()) return
     try {
-      const d = await clipPoll({
-        base_url: cfg.baseUrl.trim(), api_key: cfg.apiKey.trim(),
-        image_model: cfg.imageModel.trim(), video_model: cfg.videoModel.trim(),
-        image_base_url: cfg.imageBaseUrl.trim(), image_api_key: cfg.imageApiKey.trim(),
-      })
+      const d = await clipPoll(apiPayload())
       setClipJobs(d.jobs || {})
       setClipPending(d.pending || 0)
       const list = Object.values(d.jobs || {})
@@ -1240,11 +1257,14 @@ export default function App() {
                 剧本模型{cfg.apiKey ? ' ✓' : ''}
               </Button>
             </Tooltip>
-            <Tooltip title={`${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}`}>
+            <Tooltip title={
+              `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
+              `视频：${cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
+            }>
               <Button size="small" variant="outlined" startIcon={<AutoAwesomeIcon />}
                 sx={{ color: '#b45309', borderColor: '#fcd9a4', '&:hover': { borderColor: '#f0b768', bgcolor: '#fffaf2' } }}
                 onClick={() => openConfig('', 'image')}>
-                出图模型{imgSeparate && cfg.imageApiKey ? ' ✓' : ''}
+                出图/视频模型{(imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? ' ✓' : ''}
               </Button>
             </Tooltip>
             <Tooltip title="每个标签页是独立会话，数据只你自己可见">
@@ -1428,7 +1448,7 @@ export default function App() {
             <AutoAwesomeIcon sx={{ fontSize: 19 }} />
           </Box>
           <Box>
-            <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图模型</Typography>
+            <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图 / 视频模型</Typography>
             <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及第 7 步的视频</Typography>
           </Box>
         </DialogTitle>
@@ -1443,7 +1463,43 @@ export default function App() {
             <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
             <TextField size="small" label="视频模型名（第 7 步用）" fullWidth value={cfg.videoModel}
               onChange={(e) => setCfg((c) => ({ ...c, videoModel: e.target.value }))}
-              helperText="豆包 Seedance，默认已填；生成视频时用上面这套地址和 Key" />
+              helperText="豆包 Seedance，默认已填；换平台就填那边的模型名" />
+            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
+            <Box sx={{ border: '1px dashed', borderColor: vidSeparate ? '#a8c7f0' : '#e6ebf2',
+              bgcolor: vidSeparate ? '#f6faff' : 'transparent', borderRadius: 2, p: 1.5 }}>
+              <FormControlLabel
+                control={<Checkbox size="small" checked={vidSeparate}
+                  onChange={(e) => {
+                    const on = e.target.checked
+                    setVidSeparate(on)
+                    if (!on) {
+                      setCfg((c) => ({ ...c, videoBaseUrl: '', videoApiKey: '' }))
+                      storedVidKey.clear()
+                    }
+                  }} />}
+                label={<Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>视频用独立平台</Typography>}
+                sx={{ ml: 0, my: -0.5 }}
+              />
+              {vidSeparate ? (
+                <Box className="fade-in" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 1.25 }}>
+                  <TextField size="small" label="视频的 API 地址（可不填）" fullWidth value={cfg.videoBaseUrl}
+                    onChange={(e) => setCfg((c) => ({ ...c, videoBaseUrl: e.target.value }))}
+                    placeholder="https://ark.cn-beijing.volces.com/api/v3"
+                    helperText={<span>留空就用出图的地址：{cfg.imageBaseUrl || cfg.baseUrl || '还没填'}</span>} />
+                  <TextField size="small" label="视频的 API Key" type="password" fullWidth value={cfg.videoApiKey}
+                    onChange={(e) => setCfg((c) => ({ ...c, videoApiKey: e.target.value }))}
+                    placeholder="留空则仍用出图那个 Key" />
+                </Box>
+              ) : (
+                <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
+                  现在用的是：{cfg.imageBaseUrl || cfg.baseUrl} 的账号
+                </Typography>
+              )}
+              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mt: 1.25, lineHeight: 1.7 }}>
+                Seedance 和 Seedream 在同一个方舟平台时不用勾，共用一个 Key 就行。
+                要换到别的视频平台（地址或账号不同）再勾上，填那边的地址和 Key。
+              </Typography>
+            </Box>
             <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
             <Box sx={{ border: '1px dashed', borderColor: imgSeparate ? '#fcd9a4' : '#e6ebf2',
               bgcolor: imgSeparate ? '#fffdf8' : 'transparent', borderRadius: 2, p: 1.5 }}>
@@ -1484,7 +1540,7 @@ export default function App() {
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
-          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>只影响画参考图</Typography>
+          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>影响出图与视频生成</Typography>
           <Button onClick={closeConfig} color="inherit">取消</Button>
           <Button onClick={saveImageConfig} variant="contained" sx={{ minWidth: 88,
             bgcolor: '#d97706', '&:hover': { bgcolor: '#b45309' } }}>完成</Button>

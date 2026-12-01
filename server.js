@@ -1159,13 +1159,19 @@ const VIDEO_PRICE_PER_SEC = { '480p': 0.24, '720p': 0.74, '1080p': 1.6, '4k': 3.
 
 // 视频配置：模型名必填；地址与 Key 复用出图那套（同平台），出图没填就回落到剧本那套
 function videoCfgFrom(req) {
-  const cfg = cfgFrom(req, { videoModel: String(req.body?.video_model || '').trim() })
-  if (!cfg.videoModel) throw new Error('缺少视频模型名，例如 doubao-seedance-2-5-260628')
-  return {
-    ...cfg,
-    baseUrl: String(req.body?.image_base_url || '').trim() || cfg.baseUrl,
-    apiKey: String(req.body?.image_api_key || '').trim() || cfg.apiKey,
-  }
+  const videoModel = String(req.body?.video_model || '').trim()
+  if (!videoModel) throw new Error('缺少视频模型名，例如 doubao-seedance-2-5-260628')
+  // 视频可以完全独立：优先视频自己的地址/Key，其次出图的，最后剧本的。
+  // 不走 cfgFrom 的强校验，否则只配了视频平台、没配剧本 Key 时会被误拦
+  const baseUrl = String(req.body?.video_base_url || '').trim()
+    || String(req.body?.image_base_url || '').trim()
+    || String(req.body?.base_url || req.body?.baseUrl || '').trim()
+  const apiKey = String(req.body?.video_api_key || '').trim()
+    || String(req.body?.image_api_key || '').trim()
+    || String(req.body?.api_key || req.body?.apiKey || '').trim()
+  if (!baseUrl) throw new Error('缺少视频 API 地址，请在「出图/视频模型」里填写')
+  if (!apiKey) throw new Error('缺少视频 API Key，请在「出图/视频模型」里填写')
+  return { baseUrl, apiKey, videoModel }
 }
 
 const clipsFile = (dir) => path.join(dir, 'clips', 'jobs.json')
@@ -1250,7 +1256,12 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
       continue
     }
     if (resp.ok && data?.id) {
-      const degraded = mode === 'labeled' ? '' : mode === 'plain' ? 'nolabel' : mode === 'single' && refs.length > 1 ? 'single' : mode === 'single' ? '' : 'text'
+      // 本来就没选参考图时，纯文字是用户的选择，不算降级
+      const degraded = !refs.length ? ''
+        : mode === 'labeled' ? ''
+          : mode === 'plain' ? 'nolabel'
+            : mode === 'single' ? (refs.length > 1 ? 'single' : '')
+              : 'text'
       return { taskId: data.id, degraded, mode, refUsed: mode === 'text' ? 0 : mode === 'single' ? 1 : refs.length }
     }
     lastErr = data?.error?.message || data?.message || `视频接口返回 ${resp.status}`
