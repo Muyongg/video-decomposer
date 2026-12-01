@@ -1275,15 +1275,19 @@ export default function App() {
             sx={{ minHeight: 42, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
             {STEPS.map((label, i) => {
               const isDone = !!done[i]
+              const isActive = active === i
+              // 只有「已完成且不在当前」才用实心蓝；当前步骤用空心蓝环，避免被读成已完成
+              const solid = isDone && !isActive
               return (
                 <Tab key={label} value={i} disableRipple
                   icon={
                     <Box className="tab-badge"
                       sx={{ width: 20, height: 20, borderRadius: '50%', display: 'grid', placeItems: 'center',
-                        fontSize: 11, fontWeight: 600,
-                        bgcolor: isDone || active === i ? '#2563eb' : '#dbe2ea',
-                        color: isDone || active === i ? '#fff' : '#7c8a9a' }}>
-                      {isDone && active !== i
+                        fontSize: 11, fontWeight: 600, boxSizing: 'border-box',
+                        bgcolor: solid ? '#2563eb' : isActive ? '#fff' : '#dbe2ea',
+                        color: solid ? '#fff' : isActive ? '#2563eb' : '#7c8a9a',
+                        border: isActive ? '1.5px solid #2563eb' : '1.5px solid transparent' }}>
+                      {solid
                         ? <CheckCircleIcon className="pop-in" sx={{ fontSize: 13 }} />
                         : i + 1}
                     </Box>
