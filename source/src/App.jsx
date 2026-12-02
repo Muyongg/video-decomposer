@@ -20,7 +20,7 @@ import LocalGallery from './components/LocalGallery.jsx'
 import StoryboardSection from './components/StoryboardSection.jsx'
 import VideoSection from './components/VideoSection.jsx'
 import {
-  listVideos, listCharacters, decompose, getResultText, getUsage,
+  listVideos, listCharacters, decompose, jobStatus, getResultText, getUsage,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
@@ -217,6 +217,23 @@ const BUSY_LABEL = {
   all: '一键全流程运行中，正在按顺序处理…',
 }
 
+// 拆解后台任务的阶段文案（轮询时显示到进度条上）
+const STAGE_LABEL = {
+  start: '任务已提交，正在准备',
+  extracting: '正在抽取关键帧',
+  ai: 'AI 正在看画面写剧本',
+  saving: '正在整理拆解结果',
+}
+
+// 后台任务阶段 → 人话
+function jobStageText(stage, label) {
+  const s = String(stage || '')
+  if (STAGE_LABEL[s]) return STAGE_LABEL[s]
+  const m = s.match(/^gen:(scenes|props):(\d+)\/(\d+)$/)
+  if (m) return `正在生成${m[1] === 'scenes' ? '场景' : '道具'}参考图 ${m[2]}/${m[3]}`
+  return label
+}
+
 const emptyAsset = () => ({ msg: '', kind: '', prompts: null, images: null })
 
 // 金额滚动：从旧值平滑过渡到新值，避免数字硬跳
@@ -276,6 +293,7 @@ export default function App() {
 
   const [busy, setBusy] = useState(false)
   const [busyKind, setBusyKind] = useState('idle')
+  const [busyNote, setBusyNote] = useState('')
   const [msg, setMsg] = useState('')
   const [kind, setKind] = useState('')
   const [result, setResult] = useState(null)
@@ -446,8 +464,8 @@ export default function App() {
     setActive(next)
     try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { window.scrollTo(0, 0) }
   }
-  const setStage = (kind) => { setBusy(true); setBusyKind(kind) }
-  const clearStage = () => { setBusy(false); setBusyKind('idle') }
+  const setStage = (kind) => { setBusy(true); setBusyKind(kind); setBusyNote('') }
+  const clearStage = () => { setBusy(false); setBusyKind('idle'); setBusyNote('') }
   const pushLog = (text) => setFlowLog((l) => [...l, { text, at: new Date().toLocaleTimeString('zh-CN') }])
 
   const apiPayload = () => ({
@@ -530,6 +548,23 @@ export default function App() {
     notify('已载入演示数据：仅用于预览界面，不会写入任何记录')
   }
 
+  // 所有重活都在后台跑，这里只做短轮询：每次请求都是秒回，不会再被网关掐成 504
+  const waitJob = async (key, label) => {
+    const t0 = Date.now()
+    for (;;) {
+      const waited = Date.now() - t0
+      await new Promise((r) => setTimeout(r, waited > 180000 ? 3000 : 1200))
+      const st = await jobStatus(key)
+      const sec = Math.round((Date.now() - t0) / 1000)
+      if (st.status === 'done' && st.payload) return st.payload
+      if (st.status === 'failed') throw new Error(st.error || `${label}失败`)
+      if (st.status === 'none') throw new Error('任务已丢失，请重新发起')
+      setBusyNote(`${jobStageText(st.stage, label)}…已等待 ${sec} 秒（别急着刷新，页面会自己接上）`)
+      if (sec > 15 * 60) throw new Error(`${label}超时，请稍后重试`)
+    }
+  }
+  const waitDecompose = () => waitJob('decompose', '拆解')
+
   // 拆解（全流程会复用它）
   const doDecompose = async () => {
     if (!selected) throw new Error('请先上传并选择视频')
@@ -543,7 +578,9 @@ export default function App() {
       skill: cfg.skill || 'none',
     }
     if (cfg.sysPrompt.trim()) payload.system_prompt = cfg.sysPrompt.trim()
-    const data = await decompose(payload)
+    const started = await decompose(payload)
+    // 老后端是同步返回结果的（带 result），新后端返回 async 标记后走轮询
+    const data = started.async ? await waitDecompose() : started
     const cs = await listCharacters().catch(() => ({ characters: [] }))
     setResult(data.result)
     setResultText(data.text_report || '')
@@ -579,7 +616,11 @@ export default function App() {
     if (!id) throw new Error('请先完成拆解并选择人物')
     setCharBusyId(id)
     const p = await genPrompts({ ...apiPayload(), char_id: id }) // 自动先生成提示词
-    const data = await genViews({ ...apiPayload(), char_id: id })
+    const started = await genViews({ ...apiPayload(), char_id: id })
+    // 出图也是后台任务：拿任务号去轮询，避免请求挂太久被网关掐断
+    const data = started.async
+      ? await waitJob(`views:${String(id).replace(/[^\w\-]/g, '_')}`, '生成设定图')
+      : started
     const imgs = {}
     Object.entries(data.views || {}).forEach(([v, url]) => { imgs[v] = resolveImg(url) })
     setCharViews((m) => ({ ...m, [id]: { name: data.name, fixedDesc: data.fixed_desc, prompt: p.prompts?.sheet || data.prompt || '', images: imgs } }))
@@ -637,7 +678,9 @@ export default function App() {
     const payload = { ...apiPayload(), size: ratio }
     if (kind === 'scenes') payload.frames = sceneFrames
     await promptsApi(payload) // 自动先生成提示词
-    const data = await genApi(payload)
+    const started = await genApi(payload)
+    // 多张图串行出，耗时很容易过分钟，同样改成后台任务 + 轮询
+    const data = started.async ? await waitJob(`gen:${kind}`, `生成${label}参考图`) : started
     const imgs = {}
     Object.entries(data[kind] || {}).forEach(([id, p]) => { imgs[id] = resolveImg(p) })
     setState({ msg: `${label}参考图完成：${Object.keys(imgs).length} 张（${ratio}，提示词已自动生成）`, kind: 'ok', prompts: null, images: imgs, ratio })
@@ -686,7 +729,10 @@ export default function App() {
     setSbBusyId(segNo || 0)
     setSbState({ msg: segNo ? `正在重新生成第 ${segNo} 镜…` : `正在逐镜生成 ${sbItems.length} 条提示词，请稍候…`, kind: '' })
     try {
-      const d = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule, seg_no: segNo || undefined })
+      const started = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule, seg_no: segNo || undefined })
+      const d = started.async
+        ? await waitJob(`sb:${segNo || 'all'}`, '生成分镜提示词')
+        : started
       setSbItems(d.items || [])
       setSbMeta({ savedAt: Number(d.savedAt) || Date.now(), source: String(d.source || 'ai'), demo: false })
       markDone(5)
@@ -1101,7 +1147,8 @@ export default function App() {
 
       pushLog('⑤ 生成分镜提示词…')
       setActive(5)
-      const sb = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule })
+      const sbStarted = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule })
+      const sb = sbStarted.async ? await waitJob('sb:all', '生成分镜提示词') : sbStarted
       setSbItems(sb.items || [])
       markDone(5)
       pushLog(`✓ 分镜提示词完成（${(sb.items || []).length} 条）`)
@@ -1374,7 +1421,7 @@ export default function App() {
           <Box className="fade-in busy-strip" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5,
             px: 2, py: 1.25, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2 }}>
             <span className="form-spinner" />
-            <Typography sx={{ fontSize: 13, color: '#1e40af' }}>{BUSY_LABEL[busyKind]}</Typography>
+            <Typography sx={{ fontSize: 13, color: '#1e40af' }}>{busyNote || BUSY_LABEL[busyKind]}</Typography>
           </Box>
         )}
         <Paper key={active} className="panel step-enter" elevation={0} sx={{ p: 2.5, minHeight: 360 }}>

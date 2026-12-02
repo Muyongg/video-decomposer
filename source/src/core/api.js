@@ -26,6 +26,10 @@ export async function api(path, options = {}) {
   try {
     data = await resp.json()
   } catch {
+    // 502/504 是线上入口网关的超时页（HTML），不是我们的接口坏了，提示要能看懂
+    if (resp.status === 504 || resp.status === 502) {
+      throw new Error(`服务端处理超时（HTTP ${resp.status}），请稍后重试；如果反复出现，把这次操作告诉我`)
+    }
     throw new Error(`响应不是合法 JSON（HTTP ${resp.status}）`)
   }
   if (!resp.ok || data.ok === false) {
@@ -70,7 +74,8 @@ export const clearAssignedRef = (kind, id) => api(
 )
 export const getAssets = (kind) => api(`/api/assets?kind=${encodeURIComponent(kind)}`)
 
-// 阶段二：拆解
+// 阶段二：拆解。发起后立刻返回任务状态，用 jobStatus 轮询结果
+// （线上入口有反向代理，同步等几十秒会被掐成 504，后端已改成后台任务）
 export const decompose = (payload) => post('/api/decompose', payload)
 export const getLatest = () => api('/api/latest')
 export const listCharacters = () => api('/api/characters')
@@ -84,6 +89,8 @@ export const getSkill = (id) => api(`/api/skill?id=${encodeURIComponent(id)}&sid
 // 阶段三A：人物四视图
 export const genPrompts = (payload) => post('/api/gen_prompts', payload)
 export const genViews = (payload) => post('/api/gen_views', payload)
+// 通用后台任务进度（拆解 / 设定图 / 场景 / 道具）：单次请求都是毫秒级，不会被网关掐断
+export const jobStatus = (key) => api(`/api/job_status?key=${encodeURIComponent(key)}`)
 
 // 阶段三B/C：场景、道具
 export const genScenesPrompts = (payload) => post('/api/gen_scenes_prompts', payload)

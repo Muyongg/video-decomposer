@@ -236,17 +236,32 @@ function recordUsage(dir, entry) {
   } catch { /* 用量记录失败不影响主流程 */ }
 }
 
+// 网络层失败（DNS、拒绝连接、证书、被墙）统一换成看得懂的话
+function netError(e, what = '模型接口') {
+  const code = e?.cause?.code || e?.code || ''
+  const tail = code === 'ECONNREFUSED' ? '（目标端口拒绝连接）'
+    : code === 'ENOTFOUND' ? '（域名解析不到）'
+      : code === 'ETIMEDOUT' ? '（连接超时）'
+        : code ? `（${code}）` : ''
+  return new Error(`连不上${what}${tail}，请检查 API 地址是否正确、网络是否需要代理`)
+}
+
 async function aiChat({ baseUrl, apiKey, model, system, images = [] }) {
   const url = `${String(baseUrl).replace(/\/$/, '')}/chat/completions`
   const content = [{ type: 'text', text: system }]
   for (const b64 of images) {
     content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } })
   }
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content }], temperature: 0.3, max_tokens: 4096 }),
-  })
+  let res
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content }], temperature: 0.3, max_tokens: 4096 }),
+    })
+  } catch (e) {
+    throw netError(e, '模型接口')
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error?.message || data?.message || `AI 接口返回 ${res.status}`)
   const text = data?.choices?.[0]?.message?.content
@@ -269,11 +284,16 @@ async function aiImage({ baseUrl, apiKey, model, prompt, reference, size }) {
   const url = `${String(baseUrl).replace(/\/$/, '')}/images/generations`
   const body = { model, prompt, n: 1, size: size || '1024x1024' }
   if (reference) body.image = reference
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify(body),
-  })
+  let res
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(body),
+    })
+  } catch (e) {
+    throw netError(e, '生图接口')
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error?.message || data?.message || `生图接口返回 ${res.status}`)
   const item = data?.data?.[0]
@@ -393,25 +413,79 @@ app.delete('/api/video', wrap((req, res) => {
   res.json({ ok: true })
 }))
 
+// ---------- 长耗时任务：后台跑 + 短请求轮询 ----------
+// 线上入口有反向代理，单个请求等太久会被回一个 504 的 HTML 错误页，
+// 前端解析 JSON 就会报「响应不是合法 JSON（HTTP 504）」。
+// 所以「抽帧 + 调模型」这种几十秒起步的活不直接对着浏览器响应，改成发任务号 + 查进度。
+const JOB_FILE = 'jobs_state.json'
+
+function readJobState(dir) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, JOB_FILE), 'utf8'))
+    return data && typeof data === 'object' ? data : {}
+  } catch { return {} }
+}
+
+function writeJobState(dir, jobs) {
+  try { fs.writeFileSync(path.join(dir, JOB_FILE), JSON.stringify(jobs, null, 2), 'utf8') } catch { /* ignore */ }
+}
+
+function getJobState(dir, key) {
+  return readJobState(dir)[key] || null
+}
+
+function patchJobState(dir, key, patch) {
+  const jobs = readJobState(dir)
+  jobs[key] = { ...(jobs[key] || {}), ...patch, updatedAt: Date.now() }
+  writeJobState(dir, jobs)
+  return jobs[key]
+}
+
+// 进程重启后 running 的任务其实已经死了，别让前端一直等下去
+function jobView(job) {
+  if (!job) return null
+  const stale = job.status === 'running' && Date.now() - Number(job.startedAt || 0) > 20 * 60 * 1000
+  return stale ? { ...job, status: 'failed', error: job.error || '任务已中断，请重新发起' } : job
+}
+
+function startJob(dir, key, runner) {
+  const job = { status: 'running', stage: 'start', startedAt: Date.now(), updatedAt: Date.now() }
+  const jobs = readJobState(dir)
+  jobs[key] = job
+  writeJobState(dir, jobs)
+  setImmediate(async () => {
+    try {
+      const payload = await runner((stage) => patchJobState(dir, key, { stage }))
+      patchJobState(dir, key, { status: 'done', stage: 'done', payload })
+    } catch (e) {
+      patchJobState(dir, key, { status: 'failed', stage: 'failed', error: e?.message || String(e) })
+    }
+  })
+  return job
+}
+
+const DECOMPOSE_JOB = 'decompose'
+
 // ---------- 阶段二：拆解 ----------
-app.post('/api/decompose', wrap(async (req, res) => {
-  const { dir } = sessionDir(req, res)
-  const videoName = path.basename(String(req.body?.video || ''))
+// 真正的活：抽帧 → 交给视觉模型写剧本，只在后台跑
+async function runDecompose(dir, p, stage) {
+  const videoName = p.video
   const videoPath = safePath(dir, path.join('uploads', videoName))
   if (!fs.existsSync(videoPath)) throw new Error('视频不存在，请重新上传')
-  const { baseUrl, apiKey } = cfgFrom(req)
-  const model = String(req.body?.model || '').trim()
-  if (!model) throw new Error('缺少模型名')
+  const { baseUrl, apiKey, model } = p
 
   const framesDir = path.join(dir, 'frames', path.parse(videoName).name)
-  const frames = await extractFrames(videoPath, framesDir, req.body?.frame_count || 8)
-  const baseSystem = String(req.body?.system_prompt || '').trim() || SYSTEM_PROMPT
-  const skill = getSkill(String(req.body?.skill || '').trim())
+  stage('extracting')
+  const frames = await extractFrames(videoPath, framesDir, p.frameCount)
+  const baseSystem = String(p.systemPrompt || '').trim() || SYSTEM_PROMPT
+  const skill = getSkill(String(p.skill || '').trim())
   const system = skill
     ? `${baseSystem}\n\n【必须遵守的剧本规范：${skill.name} v${skill.version}】\n以下规范只管剧本怎么写（格式、红线、时长、自检），不改变上面的 JSON 结构要求。\n\n${skill.content}`
     : baseSystem
+  stage('ai')
   const { text: raw, usage } = await aiChat({ baseUrl, apiKey, model, system, images: frames })
   recordUsage(dir, { ...usage, label: '视频拆解' })
+  stage('saving')
   const result = parseModelJson(raw)
 
   // 模型偶尔漏编号，补全后四视图才能按角色对上号
@@ -451,11 +525,68 @@ app.post('/api/decompose', wrap(async (req, res) => {
     at: new Date().toISOString(),
   }, null, 2), 'utf8')
 
-  res.json({
+  return {
     ok: true, result, text_report: textReport, text_file: textFile,
     frames: frames.length, usage,
     skill: skill ? { id: skill.id, name: skill.name, version: skill.version } : null,
-  })
+  }
+}
+
+// 发起拆解：只做便宜的前置校验，把活丢给后台，接口立刻返回
+app.post('/api/decompose', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const videoName = path.basename(String(req.body?.video || ''))
+  const videoPath = safePath(dir, path.join('uploads', videoName))
+  if (!fs.existsSync(videoPath)) throw new Error('视频不存在，请重新上传')
+  const { baseUrl, apiKey } = cfgFrom(req)
+  const model = String(req.body?.model || '').trim()
+  if (!model) throw new Error('缺少模型名')
+  const frameCount = Math.max(1, Math.min(16, Number(req.body?.frame_count) || 8))
+
+  // 同一会话已经在拆就复用：连点两下不会跑两份，超时后重试也能接回原来那次
+  const cur = jobView(getJobState(dir, DECOMPOSE_JOB))
+  if (cur && cur.status === 'running') {
+    return res.json({
+      ok: true, async: true, status: 'running', stage: cur.stage, resumed: true,
+      elapsed: Math.max(0, Date.now() - Number(cur.startedAt || 0)),
+    })
+  }
+
+  startJob(dir, DECOMPOSE_JOB, (stage) => runDecompose(dir, {
+    video: videoName, baseUrl, apiKey, model, frameCount,
+    systemPrompt: req.body?.system_prompt, skill: req.body?.skill,
+  }, stage))
+  res.json({ ok: true, async: true, status: 'running', stage: 'start' })
+}))
+
+// 查进度：每次都是毫秒级返回，不会被网关掐 timeout
+app.get('/api/decompose_status', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const job = jobView(getJobState(dir, DECOMPOSE_JOB))
+  if (!job) return res.json({ ok: true, status: 'none' })
+  const out = {
+    ok: true, status: job.status, stage: job.stage,
+    elapsed: Math.max(0, Date.now() - Number(job.startedAt || 0)),
+  }
+  if (job.status === 'done') out.payload = job.payload
+  if (job.status === 'failed') out.error = job.error || '拆解失败'
+  res.json(out)
+}))
+
+// 通用任务进度查询：拆解 / 人物设定图 / 场景图 / 道具图共用
+app.get('/api/job_status', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const key = String(req.query.key || '')
+  if (!key) throw new Error('缺少任务标识')
+  const job = jobView(getJobState(dir, key))
+  if (!job) return res.json({ ok: true, status: 'none' })
+  const out = {
+    ok: true, status: job.status, stage: job.stage,
+    elapsed: Math.max(0, Date.now() - Number(job.startedAt || 0)),
+  }
+  if (job.status === 'done') out.payload = job.payload
+  if (job.status === 'failed') out.error = job.error || '任务失败'
+  res.json(out)
 }))
 
 app.get('/api/result', wrap((req, res) => {
@@ -542,18 +673,12 @@ app.post('/api/gen_prompts', wrap(async (req, res) => {
   })
 }))
 
-app.post('/api/gen_views', wrap(async (req, res) => {
-  const { dir } = sessionDir(req, res)
-  const cfg = imageCfgFrom(req)
-  const result = readLatest(dir)
-  const chars = Array.isArray(result.characters) ? result.characters : []
-  const c = chars.find((x) => x.char_id === req.body?.char_id) || chars[0]
-  if (!c) throw new Error('没有人物数据，请先完成阶段二拆解')
-
+// 生成人物设定图：单张也要二三十秒起步，同样走后台任务
+async function runGenViews(dir, cfg, c, charId, stage) {
   const { fixed, prompt } = charSheetPrompt(c)
-  const charId = String(c.char_id || 'C01').replace(/[^\w\-]/g, '_')
   const outDir = path.join(dir, 'characters', charId)
   fs.mkdirSync(outDir, { recursive: true })
+  if (stage) stage('ai')
 
   // 已生成过就把它当参考图，重生成还是同一张脸
   let reference = null
@@ -575,7 +700,24 @@ app.post('/api/gen_views', wrap(async (req, res) => {
   if (idx >= 0) next[idx] = entry; else next.push(entry)
   fs.writeFileSync(stored, JSON.stringify(next, null, 2), 'utf8')
   recordUsage(dir, { type: 'image', model: cfg.imageModel, count: 1, cost: +IMAGE_PRICE_PER.toFixed(4), label: `人物设定图（${c.name || '角色'}）` })
-  res.json({ ok: true, name: c.name || '未知角色', fixed_desc: fixed, prompt, views })
+  return { ok: true, name: c.name || '未知角色', fixed_desc: fixed, prompt, views }
+}
+
+app.post('/api/gen_views', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const cfg = imageCfgFrom(req)
+  const result = readLatest(dir)
+  const chars = Array.isArray(result.characters) ? result.characters : []
+  const c = chars.find((x) => x.char_id === req.body?.char_id) || chars[0]
+  if (!c) throw new Error('没有人物数据，请先完成阶段二拆解')
+  const charId = String(c.char_id || 'C01').replace(/[^\w\-]/g, '_')
+  const key = `views:${charId}`
+  const cur = jobView(getJobState(dir, key))
+  if (cur && cur.status === 'running') {
+    return res.json({ ok: true, async: true, status: 'running', resumed: true, stage: cur.stage })
+  }
+  startJob(dir, key, (stage) => runGenViews(dir, cfg, c, charId, stage))
+  res.json({ ok: true, async: true, status: 'running' })
 }))
 
 app.get('/api/character_image', wrap((req, res) => {
@@ -636,6 +778,28 @@ function sceneFrameMap(dir, result, picked = {}) {
   return map
 }
 
+// 场景 / 道具：一张一张串行出图，几张下来必然超过网关超时，统一丢后台跑
+async function runGenAssets(dir, cfg, { kind, ratio, prompts, ids, frameMap, stage }) {
+  const outDir = path.join(dir, kind)
+  fs.mkdirSync(outDir, { recursive: true })
+  const items = {}
+  let i = 0
+  for (const id of ids) {
+    i++
+    if (stage) stage(`gen:${kind}:${i}/${ids.length}`)
+    // 有原片画面就以它为参考，出图更贴近视频里的真实场景；没有就退化为纯文字
+    const reference = frameMap[id] ? asDataUri(frameMap[id]) : undefined
+    const buf = await genImage(cfg, { prompt: prompts[id], reference, ratio })
+    // 道具常常只有中文名，文件名必须保留中文，否则会互相覆盖成 ___.png
+    const file = `${String(id).replace(/[^\w\-\u4e00-\u9fa5]/g, '_')}.png`
+    fs.writeFileSync(path.join(outDir, file), buf)
+    items[id] = `${kind}/${file}`
+  }
+  const n = Object.keys(items).length
+  recordUsage(dir, { type: 'image', model: cfg.imageModel, count: n, cost: +(n * IMAGE_PRICE_PER).toFixed(4), label: `${kind === 'scenes' ? '场景' : '道具'}参考图` })
+  return { ok: true, ratio, [kind]: items }
+}
+
 for (const kind of ['scenes', 'props']) {
   app.post(`/api/gen_${kind}_prompts`, wrap(async (req, res) => {
     const { dir } = sessionDir(req, res)
@@ -654,21 +818,14 @@ for (const kind of ['scenes', 'props']) {
     const prompts = assetPrompts(result, kind, ratio, new Set(Object.keys(frameMap)))
     const ids = Object.keys(prompts)
     if (!ids.length) throw new Error(`拆解结果里没有${kind === 'scenes' ? '场景' : '道具'}数据`)
-    const outDir = path.join(dir, kind)
-    fs.mkdirSync(outDir, { recursive: true })
-    const items = {}
-    for (const id of ids) {
-      // 有原片画面就以它为参考，出图更贴近视频里的真实场景；没有就退化为纯文字
-      const reference = frameMap[id] ? asDataUri(frameMap[id]) : undefined
-      const buf = await genImage(cfg, { prompt: prompts[id], reference, ratio })
-      // 道具常常只有中文名，文件名必须保留中文，否则会互相覆盖成 ___.png
-      const file = `${String(id).replace(/[^\w\-\u4e00-\u9fa5]/g, '_')}.png`
-      fs.writeFileSync(path.join(outDir, file), buf)
-      items[id] = `${kind}/${file}`
+
+    const key = `gen:${kind}`
+    const cur = jobView(getJobState(dir, key))
+    if (cur && cur.status === 'running') {
+      return res.json({ ok: true, async: true, status: 'running', resumed: true, stage: cur.stage })
     }
-    const n = Object.keys(items).length
-    recordUsage(dir, { type: 'image', model: cfg.imageModel, count: n, cost: +(n * IMAGE_PRICE_PER).toFixed(4), label: `${kind === 'scenes' ? '场景' : '道具'}参考图` })
-    res.json({ ok: true, ratio, [kind]: items })
+    startJob(dir, key, (stage) => runGenAssets(dir, cfg, { kind, ratio, prompts, ids, frameMap, stage }))
+    res.json({ ok: true, async: true, status: 'running' })
   }))
 }
 
@@ -1104,6 +1261,27 @@ app.get('/api/storyboard_prompts', wrap((req, res) => {
   res.json({ ok: true, items: sb.items, savedAt: sb.savedAt, source: sb.source })
 }))
 
+// 分镜提示词：一次让模型写整段镜头描述，输出长、耗时不比拆解短，同样走后台任务
+async function runStoryboardPrompts(dir, p) {
+  const result = readLatest(dir)
+  const segs = Array.isArray(result.storyboard) ? result.storyboard : []
+  const target = p.onlySeg ? segs.filter((s) => Number(s.seg_no) === p.onlySeg) : segs
+  const out = await aiChat({ baseUrl: p.cfg.baseUrl, apiKey: p.cfg.apiKey, model: p.cfg.model, system: buildStoryboardSystem(result, target, p.style, p.rule) })
+  recordUsage(dir, out.usage)
+
+  const next = mergeStoryboardPrompts(target, parseModelArray(out.text))
+
+  // 单镜重生成：与已有结果合并，不动其他镜头
+  const prev = readSbPrompts(dir).items
+  let items = next
+  if (p.onlySeg) {
+    const base = Array.isArray(prev) && prev.length ? prev : mergeStoryboardPrompts(segs, [])
+    items = base.map((it) => next.find((n) => Number(n.seg_no) === Number(it.seg_no)) || it)
+  }
+  const saved = writeSbPrompts(dir, items, p.onlySeg ? 'ai-single' : 'ai')
+  return { ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source, usage: out.usage, partial: !!p.onlySeg }
+}
+
 app.post('/api/storyboard_prompts', wrap(async (req, res) => {
   const { dir } = sessionDir(req, res)
   const result = readLatest(dir)
@@ -1119,20 +1297,13 @@ app.post('/api/storyboard_prompts', wrap(async (req, res) => {
   const target = onlySeg ? segs.filter((s) => Number(s.seg_no) === onlySeg) : segs
   if (!target.length) throw new Error('没有这个镜号')
 
-  const out = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system: buildStoryboardSystem(result, target, style, rule) })
-  recordUsage(dir, out.usage)
-
-  const next = mergeStoryboardPrompts(target, parseModelArray(out.text))
-
-  // 单镜重生成：与已有结果合并，不动其他镜头
-  const prev = readSbPrompts(dir).items
-  let items = next
-  if (onlySeg) {
-    const base = Array.isArray(prev) && prev.length ? prev : mergeStoryboardPrompts(segs, [])
-    items = base.map((it) => next.find((n) => Number(n.seg_no) === Number(it.seg_no)) || it)
+  const key = `sb:${onlySeg || 'all'}`
+  const cur = jobView(getJobState(dir, key))
+  if (cur && cur.status === 'running') {
+    return res.json({ ok: true, async: true, status: 'running', resumed: true, stage: cur.stage })
   }
-  const saved = writeSbPrompts(dir, items, onlySeg ? 'ai-single' : 'ai')
-  res.json({ ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source, usage: out.usage, partial: !!onlySeg })
+  startJob(dir, key, () => runStoryboardPrompts(dir, { cfg, style, rule, onlySeg }))
+  res.json({ ok: true, async: true, status: 'running' })
 }))
 
 app.post('/api/storyboard_prompt_save', wrap((req, res) => {
