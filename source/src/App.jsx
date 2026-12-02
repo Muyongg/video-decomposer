@@ -231,6 +231,8 @@ function jobStageText(stage, label) {
   if (STAGE_LABEL[s]) return STAGE_LABEL[s]
   const m = s.match(/^gen:(scenes|props):(\d+)\/(\d+)$/)
   if (m) return `正在生成${m[1] === 'scenes' ? '场景' : '道具'}参考图 ${m[2]}/${m[3]}`
+  const b = s.match(/^batch:(\d+)\/(\d+)$/)
+  if (b) return `正在逐段拆解，第 ${b[1]}/${b[2]} 段`
   return label
 }
 

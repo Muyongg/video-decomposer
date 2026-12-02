@@ -89,8 +89,11 @@ async function videoDuration(file) {
 }
 
 async function extractFrames(videoPath, outDir, count) {
+  // 每次重抽都先清空：否则上次抽得多（比如 48 帧）时，这次只要 32 帧也会把旧帧一起算进去
+  try { fs.rmSync(outDir, { recursive: true, force: true }) } catch { /* ignore */ }
   fs.mkdirSync(outDir, { recursive: true })
-  const n = Math.max(1, Math.min(16, Number(count) || 8))
+  // 10 分钟级别的视频要看清过程，8 帧远远不够；上限放到 48（分批送模型，见 FRAME_BATCH）
+  const n = Math.max(1, Math.min(48, Number(count) || 8))
   const duration = await videoDuration(videoPath)
   const fps = (n / duration).toFixed(5)
   await runFfmpeg([
@@ -154,6 +157,122 @@ function parseModelJson(raw) {
   const s = text.indexOf('{'), e = text.lastIndexOf('}')
   if (s < 0 || e < s) throw new Error('模型未返回 JSON：' + String(raw).slice(0, 200))
   try { return JSON.parse(text.slice(s, e + 1)) } catch { throw new Error('模型返回的 JSON 无法解析') }
+}
+
+// ---------- 长视频分批拆解 ----------
+// 官方建议单次给 5~10 张图，塞三四十张反而看不清细节、时间也对不齐。
+// 所以按 8 帧一批送，每批告诉模型它处在全片的哪个时间段，最后把各批结果合成一份剧本。
+const FRAME_BATCH = 8
+
+function mmss(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0))
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+function batchHint({ index, total, from, to, frameTotal, duration }) {
+  const t1 = ((from - 1) / frameTotal) * duration
+  const t2 = (to / frameTotal) * duration
+  return `\n\n【分批说明】这段视频较长，我把它切成 ${total} 批依次给你看。本次是第 ${index} 批：全片第 ${from}~${to} 帧，对应 ${mmss(t1)}~${mmss(t2)}（全片共 ${frameTotal} 帧、${mmss(duration)}）。请只描述本批画面里的内容，不要臆造其他时间段；time_range 必须落在这个区间内；scenes[].frame 填全片帧序号（${from}~${to} 之间）。characters / scenes / props 只列本批出现的。`
+}
+
+// 模型给的 time_range 可能是「批内相对时间」，也可能是「全片时间」，统一校正到全片轴
+function shiftRange(range, offsetSec) {
+  const raw = String(range || '').trim()
+  if (!offsetSec) return raw
+  const parts = raw.split(/\s*[-–~至]\s*/)
+  if (parts.length !== 2) return raw
+  const parse = (s) => {
+    const m = /^(\d+):(\d{1,2})(?::(\d{1,2}))?$/.exec(String(s).trim())
+    if (!m) return null
+    return m[3] !== undefined
+      ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+      : Number(m[1]) * 60 + Number(m[2])
+  }
+  const a = parse(parts[0])
+  const b = parse(parts[1])
+  if (a == null || b == null) return raw
+  // 结束时间已经明显过了这一批的起点，说明它本来就是全片时间
+  if (b >= offsetSec + 1) return raw
+  return `${mmss(a + offsetSec)}-${mmss(b + offsetSec)}`
+}
+
+// 把各批结果合成一份：分镜按顺序接起来，人物/场景/道具去重后统一编号
+function mergeParts(parts, { frameCount, duration, batchSize }) {
+  const merged = { text_report: '', storyboard: [], characters: [], scenes: [], props: [], dialogue_full: '', plot_full: '' }
+  const charMap = new Map()
+  const sceneMap = new Map()
+  const propMap = new Map()
+  const dkey = (v) => String(v || '').replace(/\s+/g, '').slice(0, 24)
+
+  parts.forEach((part, bi) => {
+    const from = bi * batchSize + 1
+    const last = Math.min(from + batchSize - 1, frameCount)
+    const t1 = ((from - 1) / frameCount) * duration
+    const t2 = (last / frameCount) * duration
+    const label = `【第${bi + 1}段 ${mmss(t1)}–${mmss(t2)}】`
+
+    // 模型可能给批内序号，也可能给全片序号，两种都收成全片序号
+    const toGlobalFrame = (n) => {
+      const v = Number(n) || 0
+      if (!v) return 0
+      if (v >= from && v <= last) return v
+      if (v >= 1 && v <= batchSize) return Math.min(frameCount, v + from - 1)
+      return Math.min(frameCount, Math.max(1, v))
+    }
+
+    const report = String(part?.text_report || '').trim()
+    if (report) merged.text_report += `${label}\n${report}\n\n`
+
+    for (const s of (Array.isArray(part?.storyboard) ? part.storyboard : [])) {
+      merged.storyboard.push({
+        seg_no: merged.storyboard.length + 1,
+        time_range: shiftRange(s?.time_range || `${mmss(t1)}-${mmss(t2)}`, t1),
+        plot: String(s?.plot || ''),
+        shot: String(s?.shot || ''),
+        dialogue: String(s?.dialogue || ''),
+      })
+    }
+
+    for (const c of (Array.isArray(part?.characters) ? part.characters : [])) {
+      const k = dkey(c?.name)
+      if (!k) continue
+      const prev = charMap.get(k)
+      if (!prev) { charMap.set(k, { ...c }); continue }
+      // 同一角色跨批次出现：各字段留信息更全的那份
+      for (const f of ['appearance', 'clothing', 'personality']) {
+        if (String(c?.[f] || '').length > String(prev[f] || '').length) prev[f] = c[f]
+      }
+    }
+
+    for (const s of (Array.isArray(part?.scenes) ? part.scenes : [])) {
+      const k = dkey(s?.description)
+      if (!k) continue
+      const frame = toGlobalFrame(s?.frame)
+      const prev = sceneMap.get(k)
+      if (!prev) sceneMap.set(k, { ...s, frame })
+      else if (!prev.frame && frame) prev.frame = frame
+    }
+
+    for (const p of (Array.isArray(part?.props) ? part.props : [])) {
+      const k = dkey(p?.name)
+      if (!k) continue
+      const prev = propMap.get(k)
+      if (!prev) propMap.set(k, { ...p })
+      else if (String(p?.description || '').length > String(prev.description || '').length) prev.description = p.description
+    }
+
+    if (part?.dialogue_full) merged.dialogue_full += `${String(part.dialogue_full).trim()}\n`
+    if (part?.plot_full) merged.plot_full += `${label}${String(part.plot_full).trim()}\n`
+  })
+
+  const num = (i, p) => `${p}${String(i + 1).padStart(2, '0')}`
+  merged.characters = [...charMap.values()].map((c, i) => ({ ...c, char_id: num(i, 'C') }))
+  merged.scenes = [...sceneMap.values()].map((s, i) => ({ ...s, scene_id: num(i, 'S') }))
+  merged.props = [...propMap.values()].map((p, i) => ({ ...p, prop_id: num(i, 'P') }))
+  merged.text_report = merged.text_report.trim()
+  merged.dialogue_full = merged.dialogue_full.trim()
+  merged.plot_full = merged.plot_full.trim()
+  return merged
 }
 
 // ---------- 剧本规范（skills 目录下的 md，按需拼进系统提示词） ----------
@@ -385,7 +504,24 @@ app.post('/api/upload_chunk', wrap(async (req, res) => {
   res.json({ ok: true, complete: false })
 }))
 
-app.get('/api/video', wrap((req, res) => {
+// 视频时长：推荐帧数要用，读到就缓存，避免每次列表都重新探测
+function readVideoMeta(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'video_meta.json'), 'utf8')) || {} } catch { return {} }
+}
+
+async function videoDurationCached(dir, name, size) {
+  const meta = readVideoMeta(dir)
+  const hit = meta[name]
+  if (hit && hit.size === size && hit.duration) return hit.duration
+  const d = await videoDuration(path.join(dir, 'uploads', name)).catch(() => 0)
+  if (d) {
+    meta[name] = { size, duration: d, at: Date.now() }
+    try { fs.writeFileSync(path.join(dir, 'video_meta.json'), JSON.stringify(meta, null, 2), 'utf8') } catch { /* ignore */ }
+  }
+  return d
+}
+
+app.get('/api/video', wrap(async (req, res) => {
   const { dir } = sessionDir(req, res)
   const uploadDir = path.join(dir, 'uploads')
   const videos = []
@@ -393,7 +529,10 @@ app.get('/api/video', wrap((req, res) => {
     for (const f of fs.readdirSync(uploadDir)) {
       if (f.endsWith('.part') || /\.part\d+$/.test(f)) continue
       const p = path.join(uploadDir, f)
-      if (fs.statSync(p).isFile()) videos.push({ name: f, size: fs.statSync(p).size })
+      if (fs.statSync(p).isFile()) {
+        const size = fs.statSync(p).size
+        videos.push({ name: f, size, duration: await videoDurationCached(dir, f, size) })
+      }
     }
   }
   res.json({ ok: true, videos })
@@ -477,16 +616,39 @@ async function runDecompose(dir, p, stage) {
   const framesDir = path.join(dir, 'frames', path.parse(videoName).name)
   stage('extracting')
   const frames = await extractFrames(videoPath, framesDir, p.frameCount)
+  const duration = await videoDuration(videoPath).catch(() => 0)
   const baseSystem = String(p.systemPrompt || '').trim() || SYSTEM_PROMPT
   const skill = getSkill(String(p.skill || '').trim())
   const system = skill
     ? `${baseSystem}\n\n【必须遵守的剧本规范：${skill.name} v${skill.version}】\n以下规范只管剧本怎么写（格式、红线、时长、自检），不改变上面的 JSON 结构要求。\n\n${skill.content}`
     : baseSystem
-  stage('ai')
-  const { text: raw, usage } = await aiChat({ baseUrl, apiKey, model, system, images: frames })
-  recordUsage(dir, { ...usage, label: '视频拆解' })
+
+  // 按每批 8 帧送模型；只有一批时保持原来的单次行为
+  const batches = []
+  for (let i = 0; i < frames.length; i += FRAME_BATCH) batches.push(frames.slice(i, i + FRAME_BATCH))
+  const parts = []
+  let usage = { type: 'chat', model, inputTokens: 0, outputTokens: 0, cost: 0 }
+  for (let bi = 0; bi < batches.length; bi++) {
+    const from = bi * FRAME_BATCH + 1
+    const to = Math.min(from + batches[bi].length - 1, frames.length)
+    stage(batches.length > 1 ? `batch:${bi + 1}/${batches.length}` : 'ai')
+    const sys = batches.length > 1
+      ? system + batchHint({ index: bi + 1, total: batches.length, from, to, frameTotal: frames.length, duration })
+      : system
+    const out = await aiChat({ baseUrl, apiKey, model, system: sys, images: batches[bi] })
+    recordUsage(dir, { ...out.usage, label: batches.length > 1 ? `视频拆解（第 ${bi + 1}/${batches.length} 段）` : '视频拆解' })
+    usage = {
+      ...usage,
+      inputTokens: usage.inputTokens + (out.usage.inputTokens || 0),
+      outputTokens: usage.outputTokens + (out.usage.outputTokens || 0),
+      cost: +(usage.cost + (out.usage.cost || 0)).toFixed(4),
+    }
+    parts.push(parseModelJson(out.text))
+  }
   stage('saving')
-  const result = parseModelJson(raw)
+  const result = parts.length === 1
+    ? parts[0]
+    : mergeParts(parts, { frameCount: frames.length, duration, batchSize: FRAME_BATCH })
 
   // 模型偶尔漏编号，补全后四视图才能按角色对上号
   const fillIds = (rows, key, prefix) => {
@@ -541,7 +703,7 @@ app.post('/api/decompose', wrap(async (req, res) => {
   const { baseUrl, apiKey } = cfgFrom(req)
   const model = String(req.body?.model || '').trim()
   if (!model) throw new Error('缺少模型名')
-  const frameCount = Math.max(1, Math.min(16, Number(req.body?.frame_count) || 8))
+  const frameCount = Math.max(1, Math.min(48, Number(req.body?.frame_count) || 8))
 
   // 同一会话已经在拆就复用：连点两下不会跑两份，超时后重试也能接回原来那次
   const cur = jobView(getJobState(dir, DECOMPOSE_JOB))

@@ -26,6 +26,18 @@ export default function DecomposeSection({
   const skillId = cfg.skill || 'none'
   const activeSkill = skills.find((s) => s.id === skillId)
 
+  // 时长 / 帧数建议：10 分钟左右的片子 8 帧太稀，按约 20 秒 1 帧给个建议值
+  const curVideo = (videos || []).find((v) => v.name === selected)
+  const dur = Number(curVideo?.duration) || 0
+  const frameN = Math.max(1, Number(cfg.frameCount) || 8)
+  const suggest = dur ? Math.max(8, Math.min(48, Math.round(dur / 20 / 4) * 4)) : 8
+  const batches = Math.ceil(frameN / 8)
+  const mmss = (v) => {
+    const s = Math.max(0, Math.round(Number(v) || 0))
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  }
+  const frameOptions = [...new Set([8, 12, 16, 20, 24, 30, 36, 40, 48, frameN])].sort((a, b) => a - b)
+
   const openPreview = async () => {
     if (skillId === 'none') return
     setPreviewErr('')
@@ -64,12 +76,29 @@ export default function DecomposeSection({
             {selected || '（还没上传，先在上面传一个）'}
           </Box>
         </Field>
-        <Field label="抽帧数量（1–16，越多越贵）">
+        <Field label={`抽帧数量（最多 48 帧${dur ? `，这个时长建议 ${suggest} 帧` : ''}）`}>
           <TextField select fullWidth size="small" value={cfg.frameCount}
             onChange={(e) => setCfg((c) => ({ ...c, frameCount: e.target.value }))}>
-            {Array.from({ length: 16 }, (_, i) => i + 1).map((n) => <MenuItem key={n} value={String(n)}>{n} 帧</MenuItem>)}
+            {frameOptions.map((n) => <MenuItem key={n} value={String(n)}>{n} 帧</MenuItem>)}
           </TextField>
         </Field>
+      </Box>
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1, flexWrap: 'wrap' }}>
+        <Typography className="hint-text" sx={{ fontSize: 11.5 }}>
+          {dur
+            ? `视频时长 ${mmss(dur)}，当前约每 ${Math.max(1, Math.round(dur / frameN))} 秒取 1 帧`
+            : '选中视频后，会按它的时长给出建议帧数'}
+          {batches > 1
+            ? `；超过 8 帧会分 ${batches} 批依次送模型（每批看得更细），耗时和费用约为单批的 ${batches} 倍`
+            : '；一次送完，最快'}
+        </Typography>
+        {dur > 0 && String(suggest) !== String(cfg.frameCount) && (
+          <Button size="small" onClick={() => setCfg((c) => ({ ...c, frameCount: String(suggest) }))}
+            sx={{ fontSize: 11.5, py: 0, minWidth: 0 }}>
+            改成推荐的 {suggest} 帧
+          </Button>
+        )}
       </Box>
 
       {/* 剧本规范 */}
