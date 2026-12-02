@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Box, Button, TextField, Alert, MenuItem, Typography, Select, Dialog, DialogTitle,
   DialogContent, DialogActions, Chip,
@@ -26,27 +26,12 @@ export default function DecomposeSection({
   const skillId = cfg.skill || 'none'
   const activeSkill = skills.find((s) => s.id === skillId)
 
-  // 时长 / 帧数建议：10 分钟左右的片子 8 帧太稀，按约 20 秒 1 帧给个建议值
   const curVideo = (videos || []).find((v) => v.name === selected)
   const dur = Number(curVideo?.duration) || 0
-  const frameN = Math.max(1, Number(cfg.frameCount) || 8)
-  const suggest = dur ? Math.max(8, Math.min(48, Math.round(dur / 20 / 4) * 4)) : 8
-  const batches = Math.ceil(frameN / 8)
   const mmss = (v) => {
     const s = Math.max(0, Math.round(Number(v) || 0))
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   }
-  const frameOptions = [...new Set([8, 12, 16, 20, 24, 30, 36, 40, 48, frameN])].sort((a, b) => a - b)
-
-  // 换了视频、且当前帧数明显偏少（不到建议的一半）时自动抬到建议值，
-  // 用户自己刻意选过的值不会被覆盖
-  const autoPicked = useRef('')
-  useEffect(() => {
-    if (!selected || !dur) return
-    if (autoPicked.current === selected) return
-    autoPicked.current = selected
-    if (frameN < suggest / 2) setCfg((c) => ({ ...c, frameCount: String(suggest) }))
-  }, [selected, dur, frameN, suggest])
 
   const openPreview = async () => {
     if (skillId === 'none') return
@@ -63,7 +48,7 @@ export default function DecomposeSection({
 
   return (
     <Box>
-      <StepTitle num="1.2">接入 AI 并拆解</StepTitle>
+      <StepTitle num="1.2">接入 AI 并解析视频</StepTitle>
       <Alert severity={apiConfigured ? 'success' : 'warning'} sx={{ mb: 2, fontSize: 13,
         bgcolor: apiConfigured ? '#ecfdf5' : '#fffbeb', border: '1px solid', borderColor: apiConfigured ? '#a7f3d0' : '#fde68a' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -86,30 +71,21 @@ export default function DecomposeSection({
             {selected || '（还没上传，先在上面传一个）'}
           </Box>
         </Field>
-        <Field label={`抽帧数量（最多 48 帧${dur ? `，这个时长建议 ${suggest} 帧` : ''}）`}>
-          <TextField select fullWidth size="small" value={cfg.frameCount}
-            onChange={(e) => setCfg((c) => ({ ...c, frameCount: e.target.value }))}>
-            {frameOptions.map((n) => <MenuItem key={n} value={String(n)}>{n} 帧</MenuItem>)}
-          </TextField>
+        <Field label="解析方式">
+          <Box sx={{
+            px: 1.25, py: '9.5px', border: '1px solid #e2e8f0', borderRadius: 1,
+            bgcolor: '#f8fafc', fontSize: 13, color: '#475569',
+          }}>
+            整段视频直传，由模型自己切镜头
+          </Box>
         </Field>
       </Box>
 
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1, flexWrap: 'wrap' }}>
-        <Typography className="hint-text" sx={{ fontSize: 11.5 }}>
-          {dur
-            ? `视频时长 ${mmss(dur)}，当前约每 ${Math.max(1, Math.round(dur / frameN))} 秒取 1 帧`
-            : '选中视频后，会按它的时长给出建议帧数'}
-          {batches > 1
-            ? `；超过 8 帧会分 ${batches} 批依次送模型（每批看得更细），耗时和费用约为单批的 ${batches} 倍`
-            : '；一次送完，最快'}
-        </Typography>
-        {dur > 0 && String(suggest) !== String(cfg.frameCount) && (
-          <Button size="small" onClick={() => setCfg((c) => ({ ...c, frameCount: String(suggest) }))}
-            sx={{ fontSize: 11.5, py: 0, minWidth: 0 }}>
-            改成推荐的 {suggest} 帧
-          </Button>
-        )}
-      </Box>
+      <Typography className="hint-text" sx={{ fontSize: 11.5, mt: 1 }}>
+        不再抽帧{dur ? `（本片 ${mmss(dur)}）` : ''}：原片上传给视觉模型，由它逐镜还原
+        <b>动作、台词、景别、机位、运镜、角色站位、光影</b>，并给出每镜的起止时间。
+        解析完成后会按这些时间点回原片取每镜的代表画面，供场景参考图和分镜首帧使用。
+      </Typography>
 
       {/* 剧本规范 */}
       <Box sx={{ mt: 2, display: 'flex', gap: 1.5, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -144,7 +120,7 @@ export default function DecomposeSection({
       {previewErr && <Msg text={previewErr} kind="err" />}
 
       <Box sx={{ mt: 2 }}>
-        <Field label="拆解提示词（留空用内置“完整复刻”提示词，要求模型返回 JSON）">
+        <Field label="拆解提示词（留空用内置镜头解析提示词，要求模型返回 JSON）">
           <TextField fullWidth size="small" multiline minRows={2} maxRows={5} value={cfg.sysPrompt}
             onChange={(e) => setCfg((c) => ({ ...c, sysPrompt: e.target.value }))}
             placeholder="留空使用内置提示词" />
@@ -154,7 +130,7 @@ export default function DecomposeSection({
       <Button variant="contained" onClick={onDecompose} disabled={busy || !selected || !apiConfigured} className="btn-lift"
         startIcon={busy ? <span className="form-spinner" style={{ borderTopColor: '#fff' }} /> : undefined}
         sx={{ mt: 2.5, py: 1.2, fontSize: 15 }} fullWidth>
-        {busy ? '正在拆解，请稍候…' : '一键完整复刻（台词·剧情·人物·场景·道具·分镜）'}
+        {busy ? '正在解析视频，请稍候…' : '一键解析视频（动作·台词·机位·站位·运镜）'}
       </Button>
       {!selected && <Typography className="hint-text" sx={{ textAlign: 'center', mt: 0.8 }}>请先在上面上传并选中一个视频</Typography>}
       <Msg text={msg} kind={kind} />

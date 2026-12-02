@@ -210,7 +210,7 @@ const DEMO = {
 
 const BUSY_LABEL = {
   idle: '',
-  decompose: '正在抽帧并调用 AI 拆解，通常需要十几秒…',
+  decompose: '正在上传原片并解析镜头，视频越长越慢，请稍候…',
   char: '正在生成人物设定图（16:9 横向四宫格：正面 / 正侧面 / 背面 全身 + 面部特写）…',
   scenes: '正在生成场景参考图…',
   props: '正在生成道具参考图…',
@@ -220,9 +220,11 @@ const BUSY_LABEL = {
 // 拆解后台任务的阶段文案（轮询时显示到进度条上）
 const STAGE_LABEL = {
   start: '任务已提交，正在准备',
-  extracting: '正在抽取关键帧',
-  ai: 'AI 正在看画面写剧本',
-  saving: '正在整理拆解结果',
+  uploading: '正在把原片上传到模型平台',
+  preprocess: '平台正在预处理视频（摘帧、建立时间轴）',
+  analyzing: 'AI 正在逐镜解析：动作 / 台词 / 机位 / 站位',
+  frames: '正在按镜头回原片取代表画面',
+  saving: '正在整理解析结果',
 }
 
 // 后台任务阶段 → 人话
@@ -231,8 +233,8 @@ function jobStageText(stage, label) {
   if (STAGE_LABEL[s]) return STAGE_LABEL[s]
   const m = s.match(/^gen:(scenes|props):(\d+)\/(\d+)$/)
   if (m) return `正在生成${m[1] === 'scenes' ? '场景' : '道具'}参考图 ${m[2]}/${m[3]}`
-  const b = s.match(/^batch:(\d+)\/(\d+)$/)
-  if (b) return `正在逐段拆解，第 ${b[1]}/${b[2]} 段`
+  const f = s.match(/^frames:(\d+)\/(\d+)$/)
+  if (f) return `正在取镜头代表画面 ${f[1]}/${f[2]}`
   return label
 }
 
@@ -512,7 +514,7 @@ export default function App() {
     setResult(DEMO.result)
     setResultText(DEMO.text_report)
     setResultFile('演示剧本.txt')
-    setResultMeta(`8 帧 · 演示剧本.txt · ${DEMO.skill.name} v${DEMO.skill.version}`)
+    setResultMeta(`演示数据 · 演示剧本.txt · ${DEMO.skill.name} v${DEMO.skill.version}`)
     setTab('text')
     setCharacters(DEMO.result.characters)
     setCharId('C01')
@@ -576,7 +578,6 @@ export default function App() {
       base_url: cfg.baseUrl.trim(),
       model: cfg.model.trim(),
       api_key: cfg.apiKey.trim(),
-      frame_count: cfg.frameCount,
       skill: cfg.skill || 'none',
     }
     if (cfg.sysPrompt.trim()) payload.system_prompt = cfg.sysPrompt.trim()
@@ -587,7 +588,7 @@ export default function App() {
     setResult(data.result)
     setResultText(data.text_report || '')
     setResultFile(data.text_file || '')
-    setResultMeta(`${data.frames} 帧 · ${data.text_file}${data.skill ? ` · ${data.skill.name} v${data.skill.version}` : ''}`)
+    setResultMeta(`${data.shots || data.frames || 0} 个镜头 · ${data.text_file}${data.skill ? ` · ${data.skill.name} v${data.skill.version}` : ''}`)
     setTab('text')
     const chars = cs.characters || []
     setCharacters(chars)
@@ -603,7 +604,7 @@ export default function App() {
     setMsg(''); setStage('decompose')
     try {
       const { data } = await doDecompose()
-      setMsg(`拆解完成：抽取 ${data.frames} 帧，结果已保存在本会话。`)
+      setMsg(`解析完成：识别出 ${data.shots || 0} 个镜头，已取 ${data.frames || 0} 张代表画面。`)
       setKind('ok')
       setActive(1)
       notify('拆解完成，结果已生成')
@@ -1469,7 +1470,7 @@ export default function App() {
           </Box>
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 700 }}>剧本模型</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>看视频帧、写剧本</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>看懂视频、还原镜头</Typography>
           </Box>
         </DialogTitle>
         <DialogContent dividers>

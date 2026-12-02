@@ -81,7 +81,7 @@ export const VIEW_NAMES = {
 
 export const RESULT_TABS = [
   { key: 'text', label: '完整文字剧本' },
-  { key: 'storyboard', label: '分镜脚本' },
+  { key: 'storyboard', label: '逐镜解析' },
   { key: 'characters', label: '人物' },
   { key: 'scenes', label: '场景' },
   { key: 'props', label: '重要道具' },
