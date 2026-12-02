@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Box, Button, TextField, Alert, MenuItem, Typography, Select, Dialog, DialogTitle,
   DialogContent, DialogActions, Chip,
@@ -37,6 +37,16 @@ export default function DecomposeSection({
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   }
   const frameOptions = [...new Set([8, 12, 16, 20, 24, 30, 36, 40, 48, frameN])].sort((a, b) => a - b)
+
+  // 换了视频、且当前帧数明显偏少（不到建议的一半）时自动抬到建议值，
+  // 用户自己刻意选过的值不会被覆盖
+  const autoPicked = useRef('')
+  useEffect(() => {
+    if (!selected || !dur) return
+    if (autoPicked.current === selected) return
+    autoPicked.current = selected
+    if (frameN < suggest / 2) setCfg((c) => ({ ...c, frameCount: String(suggest) }))
+  }, [selected, dur, frameN, suggest])
 
   const openPreview = async () => {
     if (skillId === 'none') return
