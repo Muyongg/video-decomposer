@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Box, Container, Typography, Tabs, Tab, Button, Snackbar, Alert,
-  LinearProgress, Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
+  LinearProgress, Paper, Tooltip, Chip, TextField, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
   FormControlLabel, Checkbox, Select, MenuItem,
 } from '@mui/material'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
@@ -11,7 +11,6 @@ import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
-import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
 import UploadSection from './components/UploadSection.jsx'
 import DecomposeSection from './components/DecomposeSection.jsx'
 import ResultSection from './components/ResultSection.jsx'
@@ -20,7 +19,7 @@ import LocalGallery from './components/LocalGallery.jsx'
 import StoryboardSection from './components/StoryboardSection.jsx'
 import VideoSection from './components/VideoSection.jsx'
 import {
-  listVideos, listCharacters, decompose, jobStatus, getResultText, getUsage,
+  listVideos, listCharacters, decompose, jobStatus, getResultText,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
   getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
@@ -242,28 +241,6 @@ function jobStageText(stage, label) {
 
 const emptyAsset = () => ({ msg: '', kind: '', prompts: null, images: null })
 
-// 金额滚动：从旧值平滑过渡到新值，避免数字硬跳
-function useCountUp(target, dur = 620) {
-  const to = Number(target) || 0
-  const [val, setVal] = useState(to)
-  const from = useRef(to)
-  useEffect(() => {
-    const start = performance.now()
-    const a = from.current
-    let raf
-    const tick = (t) => {
-      const p = Math.min(1, (t - start) / dur)
-      const e = 1 - Math.pow(1 - p, 3)
-      setVal(a + (to - a) * e)
-      if (p < 1) raf = requestAnimationFrame(tick)
-      else from.current = to
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [to, dur])
-  return val
-}
-
 export default function App() {
   const [active, setActive] = useState(0)
   const [done, setDone] = useState({})
@@ -346,13 +323,7 @@ export default function App() {
   const [confirmRunAll, setConfirmRunAll] = useState(false)
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
-  const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
-  const [showUsage, setShowUsage] = useState(false)
-  const costShown = useCountUp(usage.total)
 
-  const refreshUsage = useCallback(() => {
-    getUsage().then(setUsage).catch(() => {})
-  }, [])
   const notify = useCallback((text, severity = 'success') => setToast({ text, severity }), [])
   const openConfig = (hint = '', panel = 'text') => {
     if (panel === 'image') setImgError('')
@@ -503,8 +474,7 @@ export default function App() {
         markDone(2)
       }
     }).catch(() => {})
-    refreshUsage()
-  }, [refreshUsage])
+  }, [])
 
   const handleUploaded = (name) => {
     setSelected(name)
@@ -614,7 +584,7 @@ export default function App() {
     } catch (e) {
       setMsg(`拆解失败：${e.message}`); setKind('err')
       notify(`拆解失败：${e.message}`, 'error')
-    } finally { clearStage(); refreshUsage() }
+    } finally { clearStage() }
   }
 
   // 参考图生成：提示词自动生成，不用单独点
@@ -650,7 +620,7 @@ export default function App() {
       notify(`${charNameOf(id)} 的设定图已生成`)
     } catch (e) {
       setCharState({ msg: `生成失败：${e.message}`, kind: 'err' })
-    } finally { setCharBusyId(''); clearStage(); refreshUsage() }
+    } finally { setCharBusyId(''); clearStage() }
   }
 
   // 一次把剩下的人物全部出图
@@ -673,7 +643,7 @@ export default function App() {
         kind: failed.length ? 'err' : 'ok',
       })
       notify(failed.length ? `${okCount} 个完成，${failed.length} 个失败` : '全部角色的设定图已生成', failed.length ? 'warning' : 'success')
-    } finally { setCharBusyId(''); clearStage(); refreshUsage() }
+    } finally { setCharBusyId(''); clearStage() }
   }
 
   const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1') => {
@@ -705,7 +675,7 @@ export default function App() {
       notify(`${kind === 'scenes' ? '场景' : '道具'}参考图已生成 ${n} 张`)
     } catch (e) {
       (kind === 'scenes' ? setSceneState : setPropState)((s) => ({ ...s, msg: `失败：${e.message}`, kind: 'err' }))
-    } finally { clearStage(); refreshUsage() }
+    } finally { clearStage() }
   }
   const handleScenes = makeAssetHandler('scenes')
   const handleProps = makeAssetHandler('props')
@@ -746,7 +716,6 @@ export default function App() {
       setSbMeta({ savedAt: Number(d.savedAt) || Date.now(), source: String(d.source || 'ai'), demo: false })
       markDone(5)
       setSbState({ msg: segNo ? `第 ${segNo} 镜已重新生成` : `已生成 ${d.items.length} 条提示词，可逐条修改后保存`, kind: 'ok' })
-      refreshUsage()
     } catch (e) {
       setSbState({ msg: `生成失败：${e.message}`, kind: 'err' })
     } finally {
@@ -1175,7 +1144,7 @@ export default function App() {
     } catch (e) {
       pushLog(`✗ 失败：${e.message}`)
       notify(`全流程失败：${e.message}`, 'error')
-    } finally { clearStage(); refreshUsage() }
+    } finally { clearStage() }
   }
 
   const copy = async (text) => {
@@ -1345,41 +1314,6 @@ export default function App() {
             </Tooltip>
           </Box>
         </Box>
-
-        {/* 本会话消费统计 */}
-        <Paper className="panel fade-in" elevation={0} style={{ animationDelay: '60ms' }} sx={{ p: 1.5, mb: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-            <ReceiptLongIcon sx={{ color: '#2563eb', fontSize: 20 }} />
-            <Box sx={{ flex: 1, minWidth: 160 }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>本会话消费</Typography>
-              <Typography className="hint-text" sx={{ fontSize: 11 }}>
-                输入 {usage.inputTokens.toLocaleString()} · 输出 {usage.outputTokens.toLocaleString()} token · 图片 {usage.images} 张
-              </Typography>
-            </Box>
-            <Typography sx={{ fontSize: 20, fontWeight: 700, color: '#059669', fontVariantNumeric: 'tabular-nums' }}>
-              ¥{costShown.toFixed(2)}
-            </Typography>
-            <Button size="small" onClick={() => setShowUsage((v) => !v)}>{showUsage ? '收起' : '明细'}</Button>
-          </Box>
-          <Collapse in={showUsage}>
-            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid #e6ebf2' }}>
-              {usage.items?.length ? usage.items.map((it, i) => (
-                <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
-                  <Typography sx={{ fontSize: 12, color: '#475569' }}>
-                    {it.label || (it.type === 'chat' ? 'AI 调用' : '生图')}
-                    <Typography component="span" className="hint-text" sx={{ ml: 1, fontSize: 11 }}>
-                      {it.type === 'chat' ? `${it.inputTokens}+${it.outputTokens} token` : `${it.count} 张`}
-                    </Typography>
-                  </Typography>
-                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#059669' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
-                </Box>
-              )) : <Typography className="hint-text">还没有消费记录，生成后这里会显示明细。</Typography>}
-              <Typography className="hint-text" sx={{ mt: 1, fontSize: 11 }}>
-                按内置豆包价格表估算（输入 ¥6/百万、输出 ¥30/百万 token，生图 ¥0.8/张）；实际账单以火山方舟为准。
-              </Typography>
-            </Box>
-          </Collapse>
-        </Paper>
 
         {/* 步骤标签 */}
         <Box className="step-tabs" sx={{ mb: 2 }}>
