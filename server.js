@@ -330,14 +330,19 @@ function recordUsage(dir, entry) {
 // 网络层失败（DNS、拒绝连接、证书、被墙）统一换成看得懂的话
 function netError(e, what = '模型接口') {
   const code = e?.cause?.code || e?.code || ''
+  const name = e?.name || e?.cause?.name || ''
+  const isTimeout = ['ETIMEDOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ABORT_ERR'].includes(code)
+    || ['TimeoutError', 'AbortError'].includes(name)
+  if (isTimeout) {
+    return new Error(`${what}响应超时（请求已发出但很久没回，通常是因为这一次让模型生成的内容太长）。任务已拆小分批处理，请重新点一次；若仍超时，检查网络或换更快的模型`)
+  }
   const tail = code === 'ECONNREFUSED' ? '（目标端口拒绝连接）'
     : code === 'ENOTFOUND' ? '（域名解析不到）'
-      : code === 'ETIMEDOUT' ? '（连接超时）'
-        : code ? `（${code}）` : ''
+      : code ? `（${code}）` : ''
   return new Error(`连不上${what}${tail}，请检查 API 地址是否正确、网络是否需要代理`)
 }
 
-async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096 }) {
+async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096, timeout = 600000 }) {
   const url = `${String(baseUrl).replace(/\/$/, '')}/chat/completions`
   // 视频必须放在文本之前：先给素材，再给要求
   const content = []
@@ -352,6 +357,8 @@ async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, messages: [{ role: 'user', content }], temperature: 0.3, max_tokens: maxTokens }),
+      // 输出长、推理慢的任务（拆解/分镜）需要更宽裕的超时，避免被默认 300s 掐成 UND_ERR_HEADERS_TIMEOUT
+      signal: AbortSignal.timeout(timeout),
     })
   } catch (e) {
     throw netError(e, '模型接口')
@@ -1471,15 +1478,34 @@ app.get('/api/storyboard_prompts', wrap((req, res) => {
   res.json({ ok: true, items: sb.items, savedAt: sb.savedAt, source: sb.source })
 }))
 
-// 分镜提示词：一次让模型写整段镜头描述，输出长、耗时不比拆解短，同样走后台任务
-async function runStoryboardPrompts(dir, p) {
+// 分镜提示词：一次写全部镜头输出太长，慢到触发连接/网关超时（UND_ERR_HEADERS_TIMEOUT）。
+// 改成每批 6 镜，单批输出小、几十秒内返回，最后按 seg_no 合并。
+const SB_BATCH = 6
+
+async function runStoryboardPrompts(dir, p, stage = () => {}) {
   const result = readLatest(dir)
   const segs = Array.isArray(result.storyboard) ? result.storyboard : []
   const target = p.onlySeg ? segs.filter((s) => Number(s.seg_no) === p.onlySeg) : segs
-  const out = await aiChat({ baseUrl: p.cfg.baseUrl, apiKey: p.cfg.apiKey, model: p.cfg.model, system: buildStoryboardSystem(result, target, p.style, p.rule) })
-  recordUsage(dir, out.usage)
 
-  const next = mergeStoryboardPrompts(target, parseModelArray(out.text))
+  const batches = []
+  for (let i = 0; i < target.length; i += SB_BATCH) batches.push(target.slice(i, i + SB_BATCH))
+  let usage = { type: 'chat', model: p.cfg.model, inputTokens: 0, outputTokens: 0, cost: 0 }
+  const parts = []
+  for (let bi = 0; bi < batches.length; bi++) {
+    stage(batches.length > 1 ? `sb:${bi + 1}/${batches.length}` : 'sb')
+    const out = await aiChat({
+      baseUrl: p.cfg.baseUrl, apiKey: p.cfg.apiKey, model: p.cfg.model,
+      system: buildStoryboardSystem(result, batches[bi], p.style, p.rule),
+      maxTokens: 8192,
+    })
+    recordUsage(dir, { ...out.usage, label: batches.length > 1 ? `分镜提示词（第 ${bi + 1}/${batches.length} 批）` : '分镜提示词' })
+    usage.inputTokens += out.usage.inputTokens || 0
+    usage.outputTokens += out.usage.outputTokens || 0
+    usage.cost = +(usage.cost + (out.usage.cost || 0)).toFixed(4)
+    parts.push(...parseModelArray(out.text))
+  }
+
+  const next = mergeStoryboardPrompts(target, parts)
 
   // 单镜重生成：与已有结果合并，不动其他镜头
   const prev = readSbPrompts(dir).items
@@ -1489,7 +1515,7 @@ async function runStoryboardPrompts(dir, p) {
     items = base.map((it) => next.find((n) => Number(n.seg_no) === Number(it.seg_no)) || it)
   }
   const saved = writeSbPrompts(dir, items, p.onlySeg ? 'ai-single' : 'ai')
-  return { ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source, usage: out.usage, partial: !!p.onlySeg }
+  return { ok: true, items: saved.items, savedAt: saved.savedAt, source: saved.source, usage, partial: !!p.onlySeg }
 }
 
 app.post('/api/storyboard_prompts', wrap(async (req, res) => {
@@ -1512,7 +1538,7 @@ app.post('/api/storyboard_prompts', wrap(async (req, res) => {
   if (cur && cur.status === 'running') {
     return res.json({ ok: true, async: true, status: 'running', resumed: true, stage: cur.stage })
   }
-  startJob(dir, key, () => runStoryboardPrompts(dir, { cfg, style, rule, onlySeg }))
+  startJob(dir, key, (stage) => runStoryboardPrompts(dir, { cfg, style, rule, onlySeg }, stage))
   res.json({ ok: true, async: true, status: 'running' })
 }))
 

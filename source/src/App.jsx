@@ -235,6 +235,8 @@ function jobStageText(stage, label) {
   if (m) return `正在生成${m[1] === 'scenes' ? '场景' : '道具'}参考图 ${m[2]}/${m[3]}`
   const f = s.match(/^frames:(\d+)\/(\d+)$/)
   if (f) return `正在取镜头代表画面 ${f[1]}/${f[2]}`
+  const sb = s.match(/^sb:(\d+)\/(\d+)$/)
+  if (sb) return `正在生成分镜提示词，第 ${sb[1]}/${sb[2]} 批`
   return label
 }
 
