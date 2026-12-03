@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
-  ListSubheader, Checkbox, ListItemText,
+  ListSubheader, Checkbox, ListItemText, TextField,
 } from '@mui/material'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import MovieIcon from '@mui/icons-material/Movie'
@@ -33,14 +33,15 @@ const STATUS = {
   cancelled: { text: '已取消', color: 'default' },
 }
 
-function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick }) {
+function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick, override, onPromptChange }) {
   const seg = Number(item.seg_no) || index + 1
   const st = job?.status || ''
   const meta = STATUS[st]
   const running = st === 'queued' || st === 'running'
   const ok = st === 'succeeded' && job?.file
   const failed = st === 'failed' || st === 'expired' || st === 'cancelled'
-  const noPrompt = !String(item.prompt || '').trim()
+  const promptValue = override != null ? override : (item.prompt || '')
+  const noPrompt = !String(promptValue || '').trim()
   const mine = busy && Number(busy) === seg
   const chosen = Array.isArray(picked) ? picked : []
   const byPath = new Map(refs.map((r) => [r.path, r]))
@@ -180,12 +181,22 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           </Box>
         )}
 
-        <Typography sx={{
-          fontSize: 12, color: noPrompt ? '#b45309' : '#64748b', lineHeight: 1.7,
-          display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-        }}>
-          {noPrompt ? '这一镜还没有提示词，去第 6 步补上' : item.prompt}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+          <Typography sx={{ fontSize: 11.5, color: 'text.secondary', flex: 'none' }}>提示词</Typography>
+          {override != null && override !== item.prompt && (
+            <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
+          )}
+          <Typography sx={{ fontSize: 10.5, color: '#94a3b8' }}>
+            可直接改这一镜的生成提示词，不影响第 6 步
+          </Typography>
+        </Box>
+        <TextField
+          multiline minRows={2} maxRows={10} fullWidth size="small"
+          value={promptValue}
+          onChange={(e) => onPromptChange(seg, e.target.value)}
+          placeholder={noPrompt ? '这一镜还没有提示词，去第 6 步补上' : ''}
+          sx={{ '& textarea': { fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' } }}
+        />
 
         {failed && job?.error && (
           <Typography sx={{ fontSize: 11.5, color: '#b91c1c', bgcolor: '#fef2f2', borderRadius: 1, px: 1, py: 0.5 }}>
@@ -200,6 +211,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
   refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll, videoModel,
+  videoPrompts, onPromptChange,
 }) {
   const list = Array.isArray(items) ? items : []
   const refList = Array.isArray(refImages) ? refImages : []
@@ -319,6 +331,8 @@ export default function VideoSection({
                 picked={(shotRefs || {})[String(it.seg_no)] || []}
                 onPickRefs={onPickRefs}
                 onAutoPick={onAutoPick}
+                override={videoPrompts?.[String(it.seg_no)]}
+                onPromptChange={onPromptChange}
                 videoUrl={it.seg_no && jobs?.[String(it.seg_no)]?.file
                   ? videoUrlOf(jobs[String(it.seg_no)].file) : ''} />
             ))}

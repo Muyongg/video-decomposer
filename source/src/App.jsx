@@ -338,6 +338,7 @@ export default function App() {
   const [clipPending, setClipPending] = useState(0)
   const [refImages, setRefImages] = useState([])
   const [shotRefs, setShotRefs] = useState({})
+  const [videoPrompts, setVideoPrompts] = useState({}) // 第 7 步逐镜覆盖的提示词（改了就按改的生成，不改沿用第 6 步）
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
@@ -809,20 +810,27 @@ export default function App() {
     return hit.sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3)).slice(0, REF_MAX).map((r) => r.path)
   }
 
-  const clipPayload = (it) => ({
-    ...apiPayload(),
-    seg_no: it.seg_no,
-    prompt: it.prompt,
-    duration: it.duration || 5,
-    ratio: videoOpt.ratio,
-    resolution: videoOpt.resolution,
-    watermark: videoOpt.watermark,
-    generate_audio: videoOpt.audio,
-    refs: (shotRefs[String(it.seg_no)] || []).map((p) => {
-      const r = refImages.find((x) => x.path === p) || {}
-      return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
-    }),
-  })
+  const clipPayload = (it) => {
+    const seg = String(it.seg_no)
+    // 第 7 步单独改过的提示词优先；没改过就沿用第 6 步生成的那条
+    const prompt = (videoPrompts[seg] || '').trim() || String(it.prompt || '')
+    return {
+      ...apiPayload(),
+      seg_no: it.seg_no,
+      prompt,
+      duration: it.duration || 5,
+      ratio: videoOpt.ratio,
+      resolution: videoOpt.resolution,
+      watermark: videoOpt.watermark,
+      generate_audio: videoOpt.audio,
+      refs: (shotRefs[seg] || []).map((p) => {
+        const r = refImages.find((x) => x.path === p) || {}
+        return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
+      }),
+    }
+  }
+
+  const changeVideoPrompt = (seg, v) => setVideoPrompts((m) => ({ ...m, [String(seg)]: v }))
 
   const handlePickRefs = (seg, arr) => {
     setShotRefs((m) => ({ ...m, [String(seg)]: Array.isArray(arr) ? arr : [] }))
@@ -852,7 +860,8 @@ export default function App() {
   const handleClipStart = async (segNo) => {
     if (!cfg.apiKey.trim()) { setVideoState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
     const it = sbItems.find((x) => Number(x.seg_no) === Number(segNo))
-    if (!it || !String(it.prompt || '').trim()) { setVideoState({ msg: `第 ${segNo} 镜还没有提示词`, kind: 'err' }); return }
+    const prompt = (videoPrompts[String(segNo)] || '').trim() || String(it?.prompt || '').trim()
+    if (!it || !prompt) { setVideoState({ msg: `第 ${segNo} 镜还没有提示词`, kind: 'err' }); return }
     setClipBusy(String(segNo))
     try {
       const d = await clipStart(clipPayload(it))
@@ -1274,6 +1283,8 @@ export default function App() {
           msg={videoState.msg} kind={videoState.kind}
           ready={!!cfg.apiKey.trim()}
           videoModel={cfg.videoModel.trim()}
+          videoPrompts={videoPrompts}
+          onPromptChange={changeVideoPrompt}
           videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />
       default: return null
     }
