@@ -22,7 +22,7 @@ import VideoSection from './components/VideoSection.jsx'
 import {
   listVideos, listCharacters, decompose, jobStatus, getResultText, getUsage,
   genPrompts, genViews, genScenesPrompts, genScenes, genPropsPrompts, genProps,
-  getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
+  getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg,
@@ -722,7 +722,10 @@ export default function App() {
       const sb = await getStoryboard()
       const segs = sb.segments || []
       if (segs.length) setSbItems(segs.map((x) => ({ ...x, duration: 5, prompt: '' })))
-    } catch { /* 静默 */ }
+    } catch (e) {
+      // 不能再静默：上次「getStoryboard 没 import 被静默吞掉」用户只看到空态查不到原因
+      setSbState({ msg: `读取分镜失败：${e.message}`, kind: 'err' })
+    }
   }, [])
 
   const handleGenSb = async (segNo = 0) => {
