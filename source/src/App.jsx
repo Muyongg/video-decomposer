@@ -24,6 +24,7 @@ import {
   getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
+  replaceCharacterImage,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg,
 } from './core/api.js'
 import {
@@ -608,6 +609,35 @@ export default function App() {
   const charNameOf = (id) => {
     const i = characters.findIndex((c, k) => (c.char_id || String(k)) === id)
     return characters[i]?.name || id
+  }
+
+  // 用本地图片替换某个角色的设定图（覆盖磁盘上的 sheet，重新生成时恢复为 AI 图）
+  const replaceCharImage = async (id, file) => {
+    if (!id || !file) return
+    setCharBusyId(id)
+    setCharState({ msg: `正在替换 ${charNameOf(id)} 的设定图…`, kind: '' })
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const r = new FileReader()
+        r.onload = () => resolve(r.result)
+        r.onerror = () => reject(new Error('读取本地图片失败'))
+        r.readAsDataURL(file)
+      })
+      const d = await replaceCharacterImage({ ...apiPayload(), char_id: id, data })
+      setCharViews((m) => {
+        const cur = m[id] || {}
+        const imgs = { ...(cur.images || {}) }
+        const base = resolveImg(d.view)
+        imgs.sheet = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now()
+        return { ...m, [id]: { ...cur, images: imgs } }
+      })
+      setCharState({ msg: `${charNameOf(id)} 的设定图已替换为本地图片`, kind: 'ok' })
+      notify('设定图已替换')
+    } catch (e) {
+      setCharState({ msg: `替换失败：${e.message}`, kind: 'err' })
+    } finally {
+      setCharBusyId('')
+    }
   }
 
   const handleCharViews = async (id = charId) => {
@@ -1201,7 +1231,8 @@ export default function App() {
         return (
           <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
             onGenOne={handleCharViews} onGenAll={handleGenAllChars}
-            busy={busy} busyId={charBusyId} state={charState} generated={charViews} />
+            busy={busy} busyId={charBusyId} state={charState} generated={charViews}
+            onReplace={replaceCharImage} />
         )
       case 3:
         return (

@@ -944,7 +944,46 @@ app.get('/api/character_image', wrap((req, res) => {
   const rel = ['characters', ...tail.slice(-2)].join('/')
   const target = safePath(dir, rel)
   if (!fs.existsSync(target)) throw new Error('图片不存在')
+  res.set('Cache-Control', 'no-store') // 本地替换后会覆盖原图，别让浏览器缓存旧图
   res.type(path.extname(target)).sendFile(target)
+}))
+
+// 用本地图片替换某个角色的设定图（直接覆盖 sheet 文件，重新生成时会恢复为 AI 图）
+app.post('/api/character_replace', wrap(async (req, res) => {
+  const { dir } = sessionDir(req, res)
+  const charIdRaw = String(req.body?.char_id || '').trim()
+  if (!charIdRaw) throw new Error('缺少角色 ID')
+  const m = /^data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.data || ''))
+  if (!m) throw new Error('图片数据不合法，只支持 png / jpg / webp')
+  const ext = m[1] === 'image/png' ? 'png' : m[1] === 'image/webp' ? 'webp' : 'jpg'
+  const buf = Buffer.from(m[2], 'base64')
+  if (!buf.length) throw new Error('图片为空')
+
+  const result = readLatest(dir)
+  const chars = Array.isArray(result.characters) ? result.characters : []
+  const storedPath = path.join(dir, 'characters.json')
+  let stored = []
+  if (fs.existsSync(storedPath)) {
+    try { const raw = JSON.parse(fs.readFileSync(storedPath, 'utf8')); stored = Array.isArray(raw) ? raw : (raw.characters || []) } catch { /* ignore */ }
+  }
+  const c = stored.find((x) => x.char_id === charIdRaw) || chars.find((x) => x.char_id === charIdRaw)
+  if (!c) throw new Error('没有这个角色，请先完成拆解')
+
+  const charId = String(c.char_id || charIdRaw).replace(/[^\w\-]/g, '_')
+  const outDir = path.join(dir, 'characters', charId)
+  fs.mkdirSync(outDir, { recursive: true })
+  // 清掉可能存在的旧扩展名文件，避免 sheet.png 和 sheet.jpg 并存
+  for (const old of ['png', 'jpg', 'jpeg', 'webp']) {
+    if (old !== ext) { try { fs.rmSync(path.join(outDir, `sheet.${old}`), { force: true }) } catch { /* ignore */ } }
+  }
+  fs.writeFileSync(path.join(outDir, `sheet.${ext}`), buf)
+
+  const view = `characters/${charId}/sheet.${ext}`
+  const entry = { ...c, views: { sheet: view }, source: 'local', replaced_at: Date.now() }
+  const idx = stored.findIndex((x) => x.char_id === charIdRaw)
+  if (idx >= 0) stored[idx] = entry; else stored.push(entry)
+  fs.writeFileSync(storedPath, JSON.stringify(stored, null, 2), 'utf8')
+  res.json({ ok: true, view })
 }))
 
 // ---------- 阶段三B/C：场景、道具 ----------

@@ -10,6 +10,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
+import FileUploadIcon from '@mui/icons-material/FileUpload'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIEW_NAMES, SIZE_OPTIONS, aspectOf } from '../core/constants.js'
 import { assetImageUrl } from '../core/api.js'
@@ -47,7 +48,7 @@ function DropBox({ onDrop, sx, className = '', children, onClick, style }) {
   )
 }
 
-function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
+function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }) {
   const [sel, setSel] = useState([])
   const [view, setView] = useState(-1)
   const [busyKey, setBusyKey] = useState('')
@@ -151,6 +152,14 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
                     <DownloadIcon sx={{ fontSize: 15 }} />
                   </IconButton>
                 </Tooltip>
+                {onReplace && (
+                  <Tooltip title="替换为本地图片">
+                    <IconButton size="small" onClick={() => onReplace(label)}
+                      sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                      <FileUploadIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
+                )}
               </Box>
 
               <Box sx={{ px: 0.6, py: 0.5, fontSize: 11, textAlign: 'center',
@@ -209,9 +218,16 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16' }) {
 }
 
 export function CharacterViews({
-  characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {},
+  characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {}, onReplace,
 }) {
   const [promptOpen, setPromptOpen] = useState(false)
+  const fileRef = useRef(null)
+  const handleReplace = () => { fileRef.current?.click() }
+  const onFile = (e) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (f) onReplace?.(charId, f)
+  }
   const idOf = (c, i) => c.char_id || String(i)
   const nameOf = (c, i) => c?.name || `角色 ${i + 1}`
   const list = characters.map((c, i) => ({ id: idOf(c, i), name: nameOf(c, i) }))
@@ -225,6 +241,7 @@ export function CharacterViews({
 
   return (
     <Box>
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onFile} />
       <StepTitle num="3">人物设定图 · 一张图锁死长相穿搭</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         每个角色出一张 16:9 横向四宫格：左上全身正面、右上全身正侧面、左下全身背面、右下紧致面部特写；
@@ -308,7 +325,7 @@ export function CharacterViews({
           )}
 
           {cur?.images
-            ? <ImageCells images={cur.images} aspect="16/9" prefix={`人物设定图-${charId}-${curName}`} />
+            ? <ImageCells images={cur.images} aspect="16/9" prefix={`人物设定图-${charId}-${curName}`} onReplace={handleReplace} />
             : (
               <Box className="empty-state" sx={{ py: 4 }}>
                 <ImageIcon className="floaty" sx={{ fontSize: 36, color: '#cbd5e1', mb: 1 }} />
