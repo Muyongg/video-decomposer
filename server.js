@@ -146,6 +146,7 @@ const SYSTEM_PROMPT = `你是一名资深分镜师兼场记。我会直接把一
 硬性要求：
 - 只输出 JSON；上述键必须齐全；数组可为空但键不能少。
 - shots 按时间顺序排列，seg_no 从 1 递增；start/end 是全片的秒数（数字，不是字符串），相邻镜头尽量首尾相接，镜头切在哪里就断在哪里，不要把多个镜头并成一条。
+- 每个镜头的时长（end - start）不能超过 30 秒；遇到一个持续超过 30 秒的连续画面，必须按 30 秒上限切成多个镜头，每段仍是独立的一条 shot。
 - 每个字段都要短：shot_size/camera/movement 各不超过 20 字，blocking/action 各不超过 60 字，lighting 不超过 30 字。宁可简洁也不要漏镜头。
 - scenes[].at 填「这个场景第一次清晰出现的全片秒数」（数字）；无法判断填 0。
 - char_id/scene_id/prop_id 用 C01/S01/P01 递增编号；同一人物、场景、道具在全片只保留一条，不要按镜头重复列。
@@ -600,13 +601,37 @@ function toSec(v) {
   return (Number(m[1]) || 0) * 3600 + Number(m[2]) * 60 + Number(m[3])
 }
 
+// Seedance 单条视频最长 30 秒：拆解出的镜头超过 30 秒就按上限切分，保证每镜都在可生成范围内
+const MAX_SHOT_SEC = 30
+
+function splitLongShots(shots) {
+  const out = []
+  for (const s of shots) {
+    const len = s.end - s.start
+    if (len <= MAX_SHOT_SEC + 0.01) { out.push(s); continue }
+    const n = Math.ceil(len / MAX_SHOT_SEC)
+    for (let k = 0; k < n; k++) {
+      const start = +(s.start + k * MAX_SHOT_SEC).toFixed(2)
+      const end = k === n - 1 ? s.end : +(start + MAX_SHOT_SEC).toFixed(2)
+      out.push({
+        ...s,
+        start,
+        end,
+        time_range: `${mmss(start)}-${mmss(end)}`,
+        plot: n > 1 ? `${String(s.plot || '')}（${k + 1}/${n}）`.trim() : s.plot,
+      })
+    }
+  }
+  return out.map((s, i) => ({ ...s, seg_no: i + 1 }))
+}
+
 // 把模型输出整理成下游一直在用的结构：storyboard 逐镜一条，附机位/运镜/站位/动作
 function normalizeAnalysis(parsed, duration) {
   const raw = Array.isArray(parsed?.shots) ? parsed.shots
     : Array.isArray(parsed?.storyboard) ? parsed.storyboard : []
   if (!raw.length) throw new Error('模型没有返回任何镜头，请重试；若多次如此，换一个支持视频理解的模型')
 
-  const shots = raw.map((s, i) => {
+  const orderedRaw = raw.map((s, i) => {
     const range = String(s?.time_range || '')
     const [ra, rb] = range.split(/\s*[-–~至]\s*/)
     let start = toSec(s?.start)
@@ -637,6 +662,9 @@ function normalizeAnalysis(parsed, duration) {
       shot: [shotSize, camera, movement].filter(Boolean).join('｜'),
     }
   }).sort((a, b) => a.start - b.start).map((s, i) => ({ ...s, seg_no: i + 1 }))
+
+  // 超 30 秒的镜头按上限切分，保证每镜都在 Seedance 单条时长范围内
+  const shots = splitLongShots(orderedRaw)
 
   const report = String(parsed?.text_report || '').trim() || shots.map((s) => [
     `【镜头 ${s.seg_no}｜${s.time_range}｜${s.shot_size || '景别未标'}】`,
@@ -1522,7 +1550,7 @@ ${style}
 2. 每条包含：主体（谁，外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
 3. 每条 60～120 字，不要出现「第X镜」「分镜」「提示词」这类词，不要用分号罗列，写成连贯描述。
 4. 若该镜有台词，在提示词结尾写「，人物开口说话：台词内容」，台词不加引号，不要加语气描述。
-5. 时长按台词量与动作量给 4～15 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～12 秒。
+5. 时长按台词量与动作量给 4～30 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～15 秒。
 6. 同一角色在不同镜头中的外貌、发型、服装描述必须逐字一致，不能换说法。
 
 只返回 JSON 数组，不要代码块，不要任何解释文字：
@@ -1557,7 +1585,7 @@ function mergeStoryboardPrompts(segs, arr) {
       shot: s.shot || '',
       plot: s.plot || '',
       dialogue: s.dialogue || '',
-      duration: Math.max(4, Math.min(15, Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 5)),
+      duration: Math.max(4, Math.min(30, Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 5)),
       prompt: composeStoryboardPrompt(hit),
     }
   })
