@@ -467,6 +467,19 @@ export function AssetBlock({
                   </Box>
                 )}
 
+                {!isScene && onDelete && (
+                  <Tooltip title="删除这个道具">
+                    <IconButton size="small" onClick={() => setDelId(s.id)}
+                      sx={{
+                        position: 'absolute', top: 6, right: 6,
+                        bgcolor: 'rgba(255,255,255,.94)', '&:hover': { bgcolor: '#fee2e2' },
+                        boxShadow: '0 1px 4px rgba(15,23,42,.18)',
+                      }}>
+                      <DeleteOutlineIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+
                 {isLocal && (
                   <Chip size="small" color="info" label="本地图"
                     sx={{ position: 'absolute', top: 6, left: 6, height: 20, fontSize: 10.5 }} />
@@ -507,14 +520,6 @@ export function AssetBlock({
                       <IconButton size="small" sx={{ p: 0.25, flex: 'none' }}
                         onClick={() => saveImage(url, `${label}参考图-${s.id}`)}>
                         <DownloadIcon sx={{ fontSize: 14 }} />
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                  {!isScene && onDelete && (
-                    <Tooltip title="删除这个道具">
-                      <IconButton size="small" sx={{ p: 0.25, flex: 'none', color: '#b91c1c' }}
-                        onClick={() => setDelId(s.id)}>
-                        <DeleteOutlineIcon sx={{ fontSize: 15 }} />
                       </IconButton>
                     </Tooltip>
                   )}
