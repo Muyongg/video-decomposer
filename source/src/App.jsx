@@ -25,7 +25,7 @@ import {
   getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
-  replaceCharacterImage,
+  replaceCharacterImage, updateCharacter,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId,
 } from './core/api.js'
 import {
@@ -676,6 +676,20 @@ export default function App() {
     }
   }
 
+  // 编辑拆解出的人物描述：识别错（人种/外貌/名字）就地改，不用重跑第一步
+  const handleSaveCharacter = async (charId, patch) => {
+    const d = await updateCharacter({ ...apiPayload(), char_id: charId, patch })
+    setResult((r) => r ? {
+      ...r,
+      characters: (r.characters || []).map((c) => c.char_id === charId ? { ...c, ...d.character } : c),
+    } : r)
+    setCharacters((cs) => cs.map((c) => c.char_id === charId ? { ...c, ...d.character } : c))
+    // 描述变了，旧设定图作废，需重新生成
+    setCharViews((m) => { const n = { ...m }; delete n[charId]; return n })
+    notify('角色描述已更新')
+    return d.character
+  }
+
   const handleCharViews = async (id = charId) => {
     if (!cfg.apiKey.trim()) { openConfig('这里还没填，粘贴你的 API Key 才能用'); notify('请先填入 API Key', 'error'); return }
     if (!id) { notify('请先完成拆解，选出人物', 'error'); return }
@@ -1263,7 +1277,8 @@ export default function App() {
       case 1:
         return <ResultSection result={result} text={resultText} tab={tab} setTab={setTab}
           onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
-          onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta} />
+          onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta}
+          onSaveCharacter={handleSaveCharacter} />
       case 2:
         return (
           <CharacterViews characters={characters} charId={charId} setCharId={setCharId}

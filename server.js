@@ -986,6 +986,36 @@ app.post('/api/character_replace', wrap(async (req, res) => {
   res.json({ ok: true, view })
 }))
 
+// 编辑拆解出的人物（名字/外貌/穿搭/气质）。识别错（比如把人种写错）不用重跑第一步，直接改。
+// 改完后续生成设定图、分镜提示词、视频都用新描述；该角色旧设定图作废，需重新生成。
+app.post('/api/update_character', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const charId = String(req.body?.char_id || '').trim()
+  const patch = req.body?.patch || {}
+  if (!charId) throw new Error('缺少角色 ID')
+
+  const result = readLatest(dir)
+  const chars = Array.isArray(result.characters) ? result.characters : []
+  const c = chars.find((x) => x.char_id === charId)
+  if (!c) throw new Error('没有这个角色，请先完成拆解')
+
+  for (const k of ['name', 'appearance', 'clothing', 'personality']) {
+    if (patch[k] != null) c[k] = String(patch[k]).trim()
+  }
+  fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(result, null, 2), 'utf8')
+
+  // 描述变了，之前锁定的设定图作废：删掉该角色在 characters.json 里的条目，逼它重新出图
+  const storedPath = path.join(dir, 'characters.json')
+  if (fs.existsSync(storedPath)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(storedPath, 'utf8'))
+      const arr = Array.isArray(raw) ? raw : (raw.characters || [])
+      fs.writeFileSync(storedPath, JSON.stringify(arr.filter((x) => x.char_id !== charId), null, 2), 'utf8')
+    } catch { /* ignore */ }
+  }
+  res.json({ ok: true, character: c })
+}))
+
 // ---------- 阶段三B/C：场景、道具 ----------
 // refIds：这次会用原片画面当参考的场景编号，提示词需要按「还原参考图」来写
 function assetPrompts(result, kind, ratio = '16:9', refIds = new Set()) {

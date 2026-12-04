@@ -1,6 +1,7 @@
-import React from 'react'
-import { Box, Button, Chip, Typography } from '@mui/material'
+import React, { useEffect, useState } from 'react'
+import { Box, Button, Chip, TextField, Typography } from '@mui/material'
 import MovieIcon from '@mui/icons-material/Movie'
+import SaveIcon from '@mui/icons-material/Save'
 import { ResultTable, StepTitle } from './Common.jsx'
 import { RESULT_TABS } from '../core/constants.js'
 import { assetImageUrl } from '../core/api.js'
@@ -58,7 +59,85 @@ function ShotList({ shots }) {
 }
 
 
-export default function ResultSection({ result, text, tab, setTab, onCopyJson, onCopyText, onDownload, meta }) {
+const CHAR_FIELDS = [
+  { key: 'name', label: '名字 / 称呼', multiline: false },
+  { key: 'appearance', label: '外貌（脸型、肤色、发型、五官等）', multiline: true },
+  { key: 'clothing', label: '服装穿搭', multiline: false },
+  { key: 'personality', label: '气质', multiline: false },
+]
+
+// 人物可编辑：识别错（人种/外貌/名字）就地改，不必回第一步重新拆解
+function CharacterEdit({ characters, onSave }) {
+  const init = () => {
+    const m = {}
+    ;(characters || []).forEach((c) => {
+      m[c.char_id] = {
+        name: c.name || '', appearance: c.appearance || '',
+        clothing: c.clothing || '', personality: c.personality || '',
+      }
+    })
+    return m
+  }
+  const [draft, setDraft] = useState(init)
+  const [saving, setSaving] = useState('')
+  const [saved, setSaved] = useState('')
+  const [err, setErr] = useState('')
+
+  useEffect(() => { setDraft(init()); setSaved(''); setErr('') }, [characters])
+
+  if (!(characters || []).length) {
+    return <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>（没有人物数据）</Typography>
+  }
+
+  const set = (id, k, v) => setDraft((d) => ({ ...d, [id]: { ...d[id], [k]: v } }))
+  const save = async (id) => {
+    setSaving(id); setErr('')
+    try {
+      await onSave?.(id, draft[id])
+      setSaved(id)
+    } catch (e) {
+      setErr(`保存失败：${e.message}`)
+    } finally {
+      setSaving('')
+    }
+  }
+
+  return (
+    <Box>
+      <Typography className="hint-text" sx={{ mb: 1.5 }}>
+        识别错了就地改，保存后生成设定图、分镜、视频都会用新描述；改过的角色需重新生成设定图。
+      </Typography>
+      {err && <Typography sx={{ fontSize: 12, color: '#b91c1c', mb: 1 }}>{err}</Typography>}
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {(characters || []).map((c) => (
+          <Box key={c.char_id} sx={{ border: '1px solid #e5e7eb', borderRadius: 2, bgcolor: '#fff', p: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
+              <Chip size="small" label={c.char_id} sx={{ height: 22, fontSize: 11, fontWeight: 600 }} />
+              <Box sx={{ flex: 1 }} />
+              <Button size="small" variant="contained" startIcon={<SaveIcon sx={{ fontSize: 16 }} />}
+                disabled={saving === c.char_id} onClick={() => save(c.char_id)}>
+                {saving === c.char_id ? '保存中…' : saved === c.char_id ? '已保存' : '保存修改'}
+              </Button>
+            </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.25 }}>
+              {CHAR_FIELDS.map((f) => (
+                <TextField key={f.key} label={f.label} fullWidth size="small"
+                  multiline={f.multiline} minRows={f.multiline ? 2 : 1}
+                  value={draft[c.char_id]?.[f.key] || ''}
+                  onChange={(e) => set(c.char_id, f.key, e.target.value)}
+                  sx={f.multiline ? { gridColumn: '1 / -1' } : {}}
+                  InputLabelProps={{ sx: { fontSize: 12 } }}
+                  inputProps={{ style: { fontSize: 13 } }} />
+              ))}
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
+export default function ResultSection({ result, text, tab, setTab, onCopyJson, onCopyText, onDownload, meta, onSaveCharacter }) {
   if (!result) {
     return (
       <Box>
@@ -82,6 +161,7 @@ export default function ResultSection({ result, text, tab, setTab, onCopyJson, o
     }
     if (tab === 'raw') return <pre className="json-pre">{JSON.stringify(result || {}, null, 2)}</pre>
     if (tab === 'storyboard') return <ShotList shots={result?.storyboard} />
+    if (tab === 'characters') return <CharacterEdit characters={result?.characters} onSave={onSaveCharacter} />
     return <ResultTable rows={result?.[tab]} />
   }
 
