@@ -1,21 +1,32 @@
-// 前端 → 后端接口封装。所有请求带本标签页独立会话 ID，与后端隔离机制配套。
+// 前端 → 后端接口封装。所有请求带本机持久化的会话 ID，与后端隔离机制配套。
 
-// 每个标签页一个独立 ID（sessionStorage 不跨标签页共享）
+// 会话 ID 存 localStorage：关掉标签页再打开，回到同一个项目，进度不丢。
+// 换浏览器/清缓存才会开新会话；要主动开新项目用「新建项目」按钮（newSessionId）。
 const SID = (() => {
   let s
-  try { s = sessionStorage.getItem('vd_sid') } catch { /* ignore */ }
+  try { s = localStorage.getItem('vd_sid') } catch { /* ignore */ }
+  // 兼容旧版：以前存在 sessionStorage，读过来迁移，别让老用户丢了进度
+  if (!s) { try { s = sessionStorage.getItem('vd_sid') } catch { /* ignore */ } }
   if (!s || !/^[a-f0-9]{32}$/.test(s)) {
-    const bytes = new Uint8Array(16)
-    if (globalThis.crypto?.getRandomValues) {
-      crypto.getRandomValues(bytes)
-      s = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
-    } else {
-      s = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-    }
-    try { sessionStorage.setItem('vd_sid', s) } catch { /* ignore */ }
+    s = genSid()
   }
+  try { localStorage.setItem('vd_sid', s) } catch { /* ignore */ }
   return s
 })()
+
+function genSid() {
+  const bytes = new Uint8Array(16)
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes)
+  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256)
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 新建项目：生成新会话 ID 并持久化，调用后刷新页面即进入全新空会话
+export const newSessionId = () => {
+  const s = genSid()
+  try { localStorage.setItem('vd_sid', s) } catch { /* ignore */ }
+  return s
+}
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 

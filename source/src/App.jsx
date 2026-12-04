@@ -26,7 +26,7 @@ import {
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   replaceCharacterImage,
-  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId,
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
@@ -345,6 +345,7 @@ export default function App() {
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
+  const [confirmNewProject, setConfirmNewProject] = useState(false)
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
   const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
@@ -355,6 +356,11 @@ export default function App() {
     getUsage().then(setUsage).catch(() => {})
   }, [])
   const notify = useCallback((text, severity = 'success') => setToast({ text, severity }), [])
+  // 新建项目：生成新会话 ID 并刷新，进入全新空白工作台
+  const doNewProject = () => {
+    newSessionId()
+    window.location.reload()
+  }
   const openConfig = (hint = '', panel = 'text') => {
     if (panel === 'image') setImgError('')
     else setKeyError(hint)
@@ -1371,9 +1377,12 @@ export default function App() {
                 出图/视频模型{(imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? ' ✓' : ''}
               </Button>
             </Tooltip>
-            <Tooltip title="每个标签页是独立会话，数据只你自己可见">
-              <Chip size="small" icon={<ShieldOutlinedIcon />} color="success" variant="outlined" label="会话隔离" />
+            <Tooltip title="进度自动保存到本机浏览器，关掉再打开会恢复上次的操作（换设备或浏览器不会同步）">
+              <Chip size="small" icon={<ShieldOutlinedIcon />} color="success" variant="outlined" label="自动保存" />
             </Tooltip>
+            <Button size="small" variant="outlined" onClick={() => setConfirmNewProject(true)} sx={{ flex: 'none' }}>
+              新建项目
+            </Button>
           </Box>
         </Box>
 
@@ -1718,6 +1727,25 @@ export default function App() {
           <Button onClick={() => setConfirmRunAll(false)} color="inherit">再想想</Button>
           <Button variant="contained" onClick={() => { setConfirmRunAll(false); handleRunAll() }} sx={{ minWidth: 96 }}>
             开始生成
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 新建项目确认 */}
+      <Dialog open={confirmNewProject} onClose={() => setConfirmNewProject(false)} maxWidth="xs" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>开始一个全新项目？</Typography>
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+            新建后回到空白工作台，当前项目的进度（上传的视频、拆解结果、生成的图与视频）会留在旧项目里，不再显示在这里。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setConfirmNewProject(false)} color="inherit">取消</Button>
+          <Button variant="contained" color="warning" onClick={() => { setConfirmNewProject(false); doNewProject() }} sx={{ minWidth: 96 }}>
+            新建项目
           </Button>
         </DialogActions>
       </Dialog>
