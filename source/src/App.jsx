@@ -237,7 +237,7 @@ function jobStageText(stage, label) {
   const f = s.match(/^frames:(\d+)\/(\d+)$/)
   if (f) return `正在取镜头代表画面 ${f[1]}/${f[2]}`
   const sb = s.match(/^sb:(\d+)\/(\d+)$/)
-  if (sb) return `正在生成分镜提示词，第 ${sb[1]}/${sb[2]} 批`
+  if (sb) return `正在生成分镜提示词，已完成 ${sb[1]}/${sb[2]} 批`
   return label
 }
 
@@ -328,7 +328,7 @@ export default function App() {
   // 第 6 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
   const [sbStyle, setSbStyle] = useState('写实电影感，浅景深，自然光')
-  const [sbRule, setSbRule] = useState('seedance25')
+  const [sbRule, setSbRule] = useState('basic')
   const [sbBusy, setSbBusy] = useState(false)
   const [sbBusyId, setSbBusyId] = useState(0)
   const [sbState, setSbState] = useState({ msg: '', kind: '' })

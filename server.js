@@ -342,7 +342,7 @@ function netError(e, what = '模型接口') {
   return new Error(`连不上${what}${tail}，请检查 API 地址是否正确、网络是否需要代理`)
 }
 
-async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096, timeout = 600000 }) {
+async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096, timeout = 240000 }) {
   const url = `${String(baseUrl).replace(/\/$/, '')}/chat/completions`
   // 视频必须放在文本之前：先给素材，再给要求
   const content = []
@@ -669,7 +669,7 @@ async function runDecompose(dir, p, stage) {
 
   // 整段视频一次送模型：镜头由它自己切，时间戳也是它给
   stage('analyzing')
-  const out = await aiChat({ baseUrl, apiKey, model, system, videoFileId: fileId, maxTokens: 32768 })
+  const out = await aiChat({ baseUrl, apiKey, model, system, videoFileId: fileId, maxTokens: 32768, timeout: 600000 })
   recordUsage(dir, { ...out.usage, label: '视频解析（镜头级）' })
   const usage = out.usage
   const result = normalizeAnalysis(parseModelJson(out.text), duration)
@@ -1580,21 +1580,37 @@ async function runStoryboardPrompts(dir, p, stage = () => {}) {
 
   const batches = []
   for (let i = 0; i < target.length; i += SB_BATCH) batches.push(target.slice(i, i + SB_BATCH))
+
+  // 3 批并行，总时长从「批数 × 单批」降到约「批数 / 3 × 单批」；结果按原批次顺序落位
+  const CONCURRENCY = 3
+  const results = new Array(batches.length)
+  let done = 0
+  let cursor = 0
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, async () => {
+    for (;;) {
+      const bi = cursor++
+      if (bi >= batches.length) return
+      const out = await aiChat({
+        baseUrl: p.cfg.baseUrl, apiKey: p.cfg.apiKey, model: p.cfg.model,
+        system: buildStoryboardSystem(result, batches[bi], p.style, p.rule),
+        maxTokens: 8192,
+      })
+      results[bi] = out
+      done++
+      stage(batches.length > 1 ? `sb:${done}/${batches.length}` : 'sb')
+    }
+  }))
+
+  // 串行记账与合并，避免并发写 usage.json 互相覆盖
   let usage = { type: 'chat', model: p.cfg.model, inputTokens: 0, outputTokens: 0, cost: 0 }
   const parts = []
-  for (let bi = 0; bi < batches.length; bi++) {
-    stage(batches.length > 1 ? `sb:${bi + 1}/${batches.length}` : 'sb')
-    const out = await aiChat({
-      baseUrl: p.cfg.baseUrl, apiKey: p.cfg.apiKey, model: p.cfg.model,
-      system: buildStoryboardSystem(result, batches[bi], p.style, p.rule),
-      maxTokens: 8192,
-    })
+  results.forEach((out, bi) => {
     recordUsage(dir, { ...out.usage, label: batches.length > 1 ? `分镜提示词（第 ${bi + 1}/${batches.length} 批）` : '分镜提示词' })
     usage.inputTokens += out.usage.inputTokens || 0
     usage.outputTokens += out.usage.outputTokens || 0
     usage.cost = +(usage.cost + (out.usage.cost || 0)).toFixed(4)
     parts.push(...parseModelArray(out.text))
-  }
+  })
 
   const next = mergeStoryboardPrompts(target, parts)
 
