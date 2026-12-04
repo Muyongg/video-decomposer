@@ -25,7 +25,7 @@ import {
   getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
-  replaceCharacterImage, updateCharacter,
+  replaceCharacterImage, updateCharacter, deleteProp,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId,
 } from './core/api.js'
 import {
@@ -1092,6 +1092,22 @@ export default function App() {
     } catch (e) { notify(`撤销失败：${e.message}`, 'error') }
   }
 
+  // 删除某个道具：识别多了用不到，直接从清单里去掉
+  const handleDeleteProp = async (id) => {
+    try {
+      await deleteProp({ ...apiPayload(), prop_id: id })
+      // 同步前端：结果里的道具、已生成的图、元信息都去掉这一条
+      setResult((r) => r ? { ...r, props: (r.props || []).filter((p) => String(p.prop_id || p.name) !== id) } : r)
+      setPropState((s) => {
+        const images = { ...(s.images || {}) }
+        delete images[id]
+        return { ...s, images }
+      })
+      setAssetMeta((m) => { const n = { ...m, props: { ...(m.props || {}) } }; delete n.props[id]; return n })
+      notify('已删除该道具')
+    } catch (e) { notify(`删除失败：${e.message}`, 'error') }
+  }
+
   // 进入第 3/4 步时，把已生成的和已被本地图覆盖的资产读回来
   useEffect(() => {
     if (active === 3) reloadAssets('scenes')
@@ -1313,6 +1329,7 @@ export default function App() {
               onDropRef={(id, path) => handleAssign('props', id, path)}
               onClearRef={(id) => handleClearAssign('props', id)}
               onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
+              onDelete={handleDeleteProp}
               ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
           </>
         )

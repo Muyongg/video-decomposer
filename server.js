@@ -1016,6 +1016,28 @@ app.post('/api/update_character', wrap((req, res) => {
   res.json({ ok: true, character: c })
 }))
 
+// 删除某个道具：识别多了、用不到的，直接从清单里去掉，连同已生成的参考图一起清
+app.post('/api/delete_prop', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const propId = String(req.body?.prop_id || '').trim()
+  if (!propId) throw new Error('缺少道具 ID')
+
+  const result = readLatest(dir)
+  const props = Array.isArray(result.props) ? result.props : []
+  const idx = props.findIndex((x) => String(x.prop_id || x.name) === propId)
+  if (idx < 0) throw new Error('没有这个道具')
+  const removed = props[idx]
+  props.splice(idx, 1)
+  fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(result, null, 2), 'utf8')
+
+  // 删除磁盘上的参考图（文件名是 sanitize 后的 prop_id/name）
+  const safe = String(removed.prop_id || removed.name).replace(/[^\w\-\u4e00-\u9fa5]/g, '_')
+  for (const ext of ['png', 'jpg', 'jpeg', 'webp']) {
+    try { fs.rmSync(path.join(dir, 'props', `${safe}.${ext}`), { force: true }) } catch { /* ignore */ }
+  }
+  res.json({ ok: true })
+}))
+
 // ---------- 阶段三B/C：场景、道具 ----------
 // refIds：这次会用原片画面当参考的场景编号，提示词需要按「还原参考图」来写
 function assetPrompts(result, kind, ratio = '16:9', refIds = new Set()) {

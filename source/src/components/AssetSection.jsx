@@ -11,6 +11,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
 import FileUploadIcon from '@mui/icons-material/FileUpload'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import { Msg, StepTitle } from './Common.jsx'
 import { VIEW_NAMES, SIZE_OPTIONS, aspectOf } from '../core/constants.js'
 import { assetImageUrl } from '../core/api.js'
@@ -361,7 +362,7 @@ export function CharacterViews({
 // 场景 / 道具：每个条目一个槽位，可以生成、也可以把本地图拖进来
 export function AssetBlock({
   kind, items, meta = {}, state, busy, onGenViews, ratio = '16:9', onRatio,
-  onDropRef, onClearRef, onUploadTo,
+  onDropRef, onClearRef, onUploadTo, onDelete,
   frames = [], frameOf = {}, onPickFrame,
 }) {
   const isScene = kind === 'scenes'
@@ -381,6 +382,7 @@ export function AssetBlock({
   const doneCount = slots.filter((x) => images[x.id]).length
   const localCount = slots.filter((x) => meta[x.id]?.source === 'local').length
   const [zoom, setZoom] = useState('')
+  const [delId, setDelId] = useState('')
   const fileRef = useRef(null)
   const pendingId = useRef('')
 
@@ -508,6 +510,14 @@ export function AssetBlock({
                       </IconButton>
                     </Tooltip>
                   )}
+                  {!isScene && onDelete && (
+                    <Tooltip title="删除这个道具">
+                      <IconButton size="small" sx={{ p: 0.25, flex: 'none', color: '#b91c1c' }}
+                        onClick={() => setDelId(s.id)}>
+                        <DeleteOutlineIcon sx={{ fontSize: 15 }} />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                 </Box>
               </DropBox>
             )
@@ -522,6 +532,24 @@ export function AssetBlock({
             <Box component="img" src={zoom} sx={{ maxWidth: '100%', maxHeight: '76vh', objectFit: 'contain', borderRadius: 1 }} />
           </Box>
         )}
+      </Dialog>
+
+      <Dialog open={!!delId} onClose={() => setDelId('')} maxWidth="xs" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这个道具？</Typography>
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+            道具「<b>{delId}</b>」会从清单里移除，已经生成的参考图也会一并删除，之后生成视频不会再带上它。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setDelId('')} color="inherit">取消</Button>
+          <Button variant="contained" color="error" onClick={() => { onDelete?.(delId); setDelId('') }} sx={{ minWidth: 88 }}>
+            删除
+          </Button>
+        </DialogActions>
       </Dialog>
     </Box>
   )
