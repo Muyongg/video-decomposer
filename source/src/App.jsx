@@ -946,6 +946,21 @@ export default function App() {
     const seg = String(it.seg_no)
     // 第 5 步单独改过的提示词优先；没改过就沿用第 4 步生成的那条
     const prompt = (videoPrompts[seg] || '').trim() || String(it.prompt || '')
+    // 从提示词里解析 @名称 引用，自动加入参考图（与下拉框手动选的合并去重）
+    const atNames = new Set()
+    const atRe = /@([^\s\[\]]+)/g
+    let am
+    while ((am = atRe.exec(prompt)) !== null) atNames.add(am[1])
+    const refObj = (p) => {
+      const r = refImages.find((x) => x.path === p) || {}
+      return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
+    }
+    const refPaths = new Set(shotRefs[seg] || [])
+    // @名称 匹配的图片（含本地图）
+    for (const nm of atNames) {
+      const matched = refImages.find((x) => String(x.name || x.id || '').trim() === nm)
+      if (matched) refPaths.add(matched.path)
+    }
     return {
       ...apiPayload(),
       seg_no: it.seg_no,
@@ -955,10 +970,7 @@ export default function App() {
       resolution: videoOpt.resolution,
       watermark: videoOpt.watermark,
       generate_audio: videoOpt.audio,
-      refs: (shotRefs[seg] || []).map((p) => {
-        const r = refImages.find((x) => x.path === p) || {}
-        return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
-      }),
+      refs: Array.from(refPaths).map(refObj),
     }
   }
 
