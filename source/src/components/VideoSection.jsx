@@ -11,12 +11,13 @@ import { Msg, StepTitle } from './Common.jsx'
 import { assetImageUrl } from '../core/api.js'
 import { VIDEO_RATIOS, VIDEO_RESOLUTIONS, videoModelOf } from '../core/constants.js'
 
-// 参考图分组：角色 / 场景 / 道具，每张都会带着自己的名称传给视频模型
-// 已指派的本地图会归入对应角色/场景/道具分组，不再单独成组
+// 参考图分组：角色 / 场景 / 道具 / 本地图，每张都会带着自己的名称传给视频模型
+// 已指派的本地图归入对应角色/场景/道具分组；未指派的本地图单独成组供手动选择
 const REF_GROUPS = [
   { kind: '人物', title: '角色设定图' },
   { kind: '场景', title: '场景图' },
   { kind: '道具', title: '道具图' },
+  { kind: '本地图', title: '本地上传图' },
 ]
 
 const DEGRADED_TEXT = {

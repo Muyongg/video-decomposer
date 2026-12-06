@@ -905,7 +905,9 @@ export default function App() {
   const matchRefs = (it, list) => {
     const text = [it?.prompt, it?.plot, it?.dialogue, it?.shot].filter(Boolean).join(' ')
     if (!text) return []
-    const hit = (Array.isArray(list) ? list : []).filter((r) => {
+    // 只匹配非本地图：本地图的文件名通常不会出现在提示词里，避免误匹配
+    const pool = (Array.isArray(list) ? list : []).filter((r) => r.kind !== '本地图')
+    const hit = pool.filter((r) => {
       const nm = String(r.name || '').trim()
       return nm.length >= 2 && text.includes(nm)
     })

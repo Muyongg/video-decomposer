@@ -1271,6 +1271,19 @@ app.get('/api/ref_images', wrap((req, res) => {
     }
   }
 
+  // 未指派的本地上传图也加入列表，方便用户手动选择；标记 kind 为「本地图」以便前端分组
+  const ld = path.join(dir, LOCAL_REF_DIR)
+  const assignedPaths = new Set(images.map((x) => x.path))
+  if (fs.existsSync(ld)) {
+    for (const it of readLocalRefMeta(dir)) {
+      const f = String(it.file || '')
+      if (!f || !fs.existsSync(path.join(ld, f))) continue
+      const p = `${LOCAL_REF_DIR}/${f}`
+      if (assignedPaths.has(p)) continue
+      images.push({ path: p, kind: '本地图', id: f, name: String(it.name || f), role: '本地', label: `本地 · ${String(it.name || f)}` })
+    }
+  }
+
   res.json({ ok: true, images })
 }))
 
