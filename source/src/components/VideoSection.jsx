@@ -90,20 +90,32 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   // 把一段文本插入到当前光标位置（@ 触发时吞掉那个 @；前面紧贴文字时自动补一个空格）
   const insertAtCursor = (text) => {
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
-    const current = field?.value ?? promptValueRef.current
-    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
-    const hasTrigger = current[pos] === '@'
-    const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
-    // @ 前面紧贴文字（中文很常见）时补一个空格，让引用与正文分开
-    const lead = pos > 0 && current[pos - 1] && !/\s/.test(current[pos - 1]) ? ' ' : ''
-    const next = current.slice(0, pos) + lead + text + separator + current.slice(pos + (hasTrigger ? 1 : 0))
+    const current = String(field?.value ?? promptValueRef.current ?? '')
+    // 光标位置：优先用输入框的真实光标（中文输入法/鼠标点选后更准），没有就退回记录的 @ 位置
+    const caret = field && typeof field.selectionStart === 'number' ? field.selectionStart : current.length
+    const at = atPosRef.current
+    let pos = at >= 0 && (current[at] === '@' || current[at - 1] === '@') ? at : caret
+    if (pos < 0 || pos > current.length) pos = current.length
+    // 定位要吞掉的触发 @：光标处或光标前一个字符
+    let trigger = -1
+    if (current[pos] === '@') trigger = pos
+    else if (current[pos - 1] === '@') trigger = pos - 1
+    let prefix = current.slice(0, trigger >= 0 ? trigger : pos)
+    const suffix = current.slice(trigger >= 0 ? trigger + 1 : pos)
+    // 插入点前面还残留触发用的 @（含 @ 后跟空格的情况），一并并掉，避免出现 @@名 / @ @名
+    prefix = prefix.replace(/@\s*$/, '')
+    const body = String(text).replace(/^@+/, '@')
+    const lead = prefix && !/\s$/.test(prefix) ? ' ' : ''
+    const sep = suffix && !/^\s/.test(suffix) ? ' ' : ''
+    const next = prefix + lead + body + sep + suffix
     promptValueRef.current = next
     onPromptChange(seg, next)
     closeRefMenu()
     requestAnimationFrame(() => {
       const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
       if (f) {
-        f.selectionStart = f.selectionEnd = pos + lead.length + text.length
+        const caretTo = (prefix + lead + body).length
+        f.selectionStart = f.selectionEnd = caretTo
         f.focus()
       }
     })
