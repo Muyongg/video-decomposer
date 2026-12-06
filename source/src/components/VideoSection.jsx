@@ -23,7 +23,7 @@ const REF_GROUPS = [
 const DEGRADED_TEXT = {
   nolabel: '图都带上了，但接口不接受逐图标注',
   single: '接口只收 1 张，已按第 1 张参考生成',
-  text: '参考图未被接口接受，已按纯文字出片',
+  text: '参考图未被接口接受，已停止提交；请检查图片格式、大小和接口返回错误',
 }
 
 const STATUS = {
@@ -35,7 +35,7 @@ const STATUS = {
   cancelled: { text: '已取消', color: 'default' },
 }
 
-function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick, override, onPromptChange }) {
+function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick, override, onPromptChange, onPickRefPath }) {
   const seg = Number(item.seg_no) || index + 1
   const st = job?.status || ''
   const meta = STATUS[st]
@@ -52,6 +52,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const [refMenuOpen, setRefMenuOpen] = useState(false)
   const [refMenuAnchor, setRefMenuAnchor] = useState(null)
   const promptFieldRef = useRef(null)
+  const promptValueRef = useRef(promptValue)
+  promptValueRef.current = promptValue
   const atPosRef = useRef(-1) // 记录 @ 符号的位置
 
   const closeRefMenu = () => {
@@ -63,14 +65,13 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const handlePromptChange = (e) => {
     const val = e.target.value
     const pos = e.target.selectionStart
-    // 检测刚输入的字符是否是 @
-    if (pos > 0 && val[pos - 1] === '@') {
+    promptValueRef.current = val
+    // 只在新输入的 @ 触发；如果光标前已经是 @name，不重复开选择器
+    if (pos > 0 && val[pos - 1] === '@' && (pos === 1 || /\s/.test(val[pos - 2]))) {
       atPosRef.current = pos - 1
-      // 在光标附近弹出选择器
       setRefMenuAnchor(e.currentTarget)
       setRefMenuOpen(true)
-    } else if (atPosRef.current >= 0 && !val.includes('@')) {
-      // @ 被删掉了，关闭选择器
+    } else if (atPosRef.current >= 0 && !val.includes('@', atPosRef.current)) {
       closeRefMenu()
     }
     onPromptChange(seg, val)
@@ -79,11 +80,15 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const insertRefTag = (r) => {
     const tag = `@${r.name || r.id}`
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
-    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? promptValue.length)
-    const next = promptValue.slice(0, pos) + tag + promptValue.slice(pos + 1) // 替换掉 @
+    const current = field?.value ?? promptValueRef.current
+    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
+    const hasTrigger = current[pos] === '@'
+    const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
+    const next = current.slice(0, pos) + tag + separator + current.slice(pos + (hasTrigger ? 1 : 0))
+    promptValueRef.current = next
+    onPickRefPath?.(seg, r.path)
     onPromptChange(seg, next)
     closeRefMenu()
-    // 把光标移到标签后面
     requestAnimationFrame(() => {
       const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
       if (f) {
@@ -327,7 +332,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
   refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll, videoModel,
-  videoPrompts, onPromptChange,
+  videoPrompts, onPromptChange, onPickRefPath,
 }) {
   const list = Array.isArray(items) ? items : []
   const refList = Array.isArray(refImages) ? refImages : []
@@ -449,6 +454,7 @@ export default function VideoSection({
                 onAutoPick={onAutoPick}
                 override={videoPrompts?.[String(it.seg_no)]}
                 onPromptChange={onPromptChange}
+                onPickRefPath={onPickRefPath}
                 videoUrl={it.seg_no && jobs?.[String(it.seg_no)]?.file
                   ? videoUrlOf(jobs[String(it.seg_no)].file) : ''} />
             ))}

@@ -1957,7 +1957,8 @@ function buildContent(prompt, refs, mode) {
     if (mode === 'labeled') {
       content.push({ type: 'text', text: `参考图${i + 1}：${r.role || '参考'}「${r.name || '未命名'}」` })
     }
-    content.push({ type: 'image_url', image_url: { url: r.uri } })
+    // 方舟全模态参考图要求 role 位于 content 元素顶层，缺少该字段会被拒收
+    content.push({ type: 'image_url', image_url: { url: r.uri }, role: 'reference_image' })
   })
   return content
 }
@@ -1973,9 +1974,9 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     watermark: !!watermark,
     generate_audio: generateAudio !== false,
   }
-  // 阶梯逐级降级，保证「宁可少带图也别整镜失败」
+  // 只对带标注格式尝试一次降级到无标注多图/单图；绝不静默退化成纯文字，避免用户误以为参考图已生效
   const ladder = refs.length
-    ? ['labeled', ...(refs.length > 1 ? ['plain', 'single'] : ['single']), 'text']
+    ? ['labeled', ...(refs.length > 1 ? ['plain', 'single'] : ['single'])]
     : ['text']
   let lastErr = ''
   for (let i = 0; i < ladder.length; i++) {
@@ -2000,9 +2001,9 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     }
     lastErr = data?.error?.message || data?.message || `视频接口返回 ${resp.status}`
     // 认证/参数类错误换阶梯也没用，直接抛
-    if ([401, 403, 404].includes(resp.status)) throw new Error(lastErr)
+    if ([400, 401, 403, 404, 413, 422].includes(resp.status)) throw new Error(lastErr)
   }
-  throw new Error(lastErr || '视频接口不接受本次请求')
+  throw new Error(lastErr || '视频接口不接受本次请求；参考图未生成，检查格式/大小后重试')
 }
 
 app.post('/api/clip/start', wrap(async (req, res) => {

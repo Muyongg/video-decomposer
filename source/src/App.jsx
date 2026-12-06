@@ -900,33 +900,39 @@ export default function App() {
     } catch { /* 单次轮询失败不影响后续 */ }
   }, [cfg])
 
+  // 从提示词中按素材库真实名称提取 @引用，避免中文长名称把后续句子一并吞掉
+  const refsMentionedIn = (text, list) => {
+    const pool = Array.isArray(list) ? list : []
+    const names = pool
+      .map((r) => String(r.name || r.id || '').trim())
+      .filter((name) => name.length >= 1)
+      .sort((a, b) => b.length - a.length)
+    const found = new Set()
+    const atRe = /@+/g
+    let at
+    while ((at = atRe.exec(String(text || ''))) !== null) {
+      const start = atRe.lastIndex
+      const rest = String(text || '').slice(start)
+      const name = names.find((candidate) => rest.startsWith(candidate))
+      if (name) found.add(name)
+    }
+    // 兼容旧版本结构化文本引用
+    const tagRe = /\[ref:[^:\]]+:([^\]]+)\]/g
+    let tag
+    while ((tag = tagRe.exec(String(text || ''))) !== null) found.add(tag[1].trim())
+    return pool.filter((r) => found.has(String(r.name || r.id || '').trim()))
+  }
+
   // 按提示词里出现的名称自动挑参考图：命中角色名/场景名/道具名就带上那张图
   const REF_MAX = 6
   const matchRefs = (it, list) => {
     const text = [it?.prompt, it?.plot, it?.dialogue, it?.shot].filter(Boolean).join(' ')
     if (!text) return []
-    // 从提示词中解析引用标记：支持 [ref:角色:名称] 和 @名称 两种格式
-    const refTags = []
-    const tagRe = /(?:\[ref:[^:\]]+:([^\]]+)\]|@([^\s\[\]]+))/g
-    let m
-    while ((m = tagRe.exec(text)) !== null) {
-      refTags.push(m[1] || m[2])
-    }
-    // 只匹配非本地图：本地图的文件名通常不会出现在提示词里，避免误匹配
+    // 只匹配非本地图的名称，未指派本地图仍可通过 @引用或下拉手动选
     const pool = (Array.isArray(list) ? list : []).filter((r) => r.kind !== '本地图')
     const byPath = new Map(pool.map((r) => [r.path, r]))
-    const byName = new Map()
-    for (const r of pool) {
-      const nm = String(r.name || '').trim()
-      if (nm.length >= 2) byName.set(nm, r)
-    }
-    const hit = new Set()
-    // 优先按引用标记匹配
-    for (const name of refTags) {
-      const r = byName.get(name)
-      if (r) hit.add(r.path)
-    }
-    // 补充按名称子串匹配（兼容没有引用标记的旧提示词）
+    const hit = new Set(refsMentionedIn(text, pool).map((r) => r.path))
+    // 补充按名称子串匹配（兼容旧提示词）
     for (const r of pool) {
       if (hit.has(r.path)) continue
       const nm = String(r.name || '').trim()
@@ -946,21 +952,15 @@ export default function App() {
     const seg = String(it.seg_no)
     // 第 5 步单独改过的提示词优先；没改过就沿用第 4 步生成的那条
     const prompt = (videoPrompts[seg] || '').trim() || String(it.prompt || '')
-    // 从提示词里解析 @名称 引用，自动加入参考图（与下拉框手动选的合并去重）
-    const atNames = new Set()
-    const atRe = /@([^\s\[\]]+)/g
-    let am
-    while ((am = atRe.exec(prompt)) !== null) atNames.add(am[1])
+    // 用素材真实名称解析 @引用，不根据空格猜测名称边界；包含本地图
+    const referenced = refsMentionedIn(prompt, refImages)
     const refObj = (p) => {
       const r = refImages.find((x) => x.path === p) || {}
       return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
     }
     const refPaths = new Set(shotRefs[seg] || [])
-    // @名称 匹配的图片（含本地图）
-    for (const nm of atNames) {
-      const matched = refImages.find((x) => String(x.name || x.id || '').trim() === nm)
-      if (matched) refPaths.add(matched.path)
-    }
+    // @引用图片（含本地图）合入视频请求并按路径去重
+    for (const matched of referenced) refPaths.add(matched.path)
     return {
       ...apiPayload(),
       seg_no: it.seg_no,
