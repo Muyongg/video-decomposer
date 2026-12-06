@@ -2027,6 +2027,20 @@ app.post('/api/clip/start', wrap(async (req, res) => {
   const rawRefs = Array.isArray(req.body?.refs) ? req.body.refs : []
   for (const it of rawRefs.slice(0, REF_MAX)) {
     const rel = String(it?.path || '').trim()
+    const directUrl = String(it?.url || '').trim()
+    // 优先直连外链：用户 @ 一个图片 URL，直接把 URL 交给方舟，不落地、不转 base64
+    if (/^https?:\/\//i.test(directUrl)) {
+      if (bytes + directUrl.length > REF_BYTES_MAX) { skipped += 1; continue }
+      bytes += directUrl.length
+      refs.push({
+        uri: directUrl,
+        role: String(it?.role || it?.kind || '参考').slice(0, 8),
+        name: String(it?.name || '').slice(0, 40),
+        path: rel || directUrl,
+        url: directUrl,
+      })
+      continue
+    }
     if (!rel) continue
     const uri = localImageDataUri(dir, rel)
     if (!uri) continue
@@ -2069,7 +2083,7 @@ app.post('/api/clip/start', wrap(async (req, res) => {
     refCount: refUsed,
     refSkipped: skipped,
     // 落盘实际用到的参考图，刷新页面后仍能回看「这条片子参考了哪几张图」
-    refs: refs.slice(0, refUsed).map((r) => ({ path: r.path, role: r.role, name: r.name })),
+    refs: refs.slice(0, refUsed).map((r) => ({ path: r.path, role: r.role, name: r.name, url: r.url || '' })),
     refNames: refs.slice(0, refUsed).map((r) => `${r.role}「${r.name}」`),
   }
   writeJobs(dir, jobs)

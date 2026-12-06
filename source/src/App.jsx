@@ -901,6 +901,7 @@ export default function App() {
   }, [cfg])
 
   // 从提示词中按素材库真实名称提取 @引用，避免中文长名称把后续句子一并吞掉
+  // 也识别 @https://... 这种外链图片引用，返回时统一带上 url 字段
   const refsMentionedIn = (text, list) => {
     const pool = Array.isArray(list) ? list : []
     const names = pool
@@ -920,7 +921,14 @@ export default function App() {
     const tagRe = /\[ref:[^:\]]+:([^\]]+)\]/g
     let tag
     while ((tag = tagRe.exec(String(text || ''))) !== null) found.add(tag[1].trim())
-    return pool.filter((r) => found.has(String(r.name || r.id || '').trim()))
+    const matched = pool.filter((r) => found.has(String(r.name || r.id || '').trim()))
+    // @ 外链图片：直接在提示词里 @https://... 就把这个 URL 当作参考图
+    const urlRe = /@(https?:\/\/[^\s@\[\]]+)/g
+    let um
+    while ((um = urlRe.exec(String(text || ''))) !== null) {
+      matched.push({ url: um[1], name: um[1], role: '参考', kind: '外链', path: um[1] })
+    }
+    return matched
   }
 
   // 按提示词里出现的名称自动挑参考图：命中角色名/场景名/道具名就带上那张图
@@ -952,15 +960,19 @@ export default function App() {
     const seg = String(it.seg_no)
     // 第 5 步单独改过的提示词优先；没改过就沿用第 4 步生成的那条
     const prompt = (videoPrompts[seg] || '').trim() || String(it.prompt || '')
-    // 用素材真实名称解析 @引用，不根据空格猜测名称边界；包含本地图
+    // 用素材真实名称解析 @引用，不根据空格猜测名称边界；包含本地图和外链 URL
     const referenced = refsMentionedIn(prompt, refImages)
     const refObj = (p) => {
       const r = refImages.find((x) => x.path === p) || {}
+      // 外链 URL 参考图：p 本身就是 http(s) 链接
+      if (/^https?:\/\//i.test(String(p || ''))) {
+        return { path: p, url: p, kind: '外链', role: '参考', name: p }
+      }
       return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
     }
     const refPaths = new Set(shotRefs[seg] || [])
-    // @引用图片（含本地图）合入视频请求并按路径去重
-    for (const matched of referenced) refPaths.add(matched.path)
+    // @引用图片（含本地图和外链 URL）合入视频请求并按路径去重
+    for (const matched of referenced) refPaths.add(matched.path || matched.url)
     return {
       ...apiPayload(),
       seg_no: it.seg_no,
@@ -969,7 +981,7 @@ export default function App() {
       ratio: videoOpt.ratio,
       resolution: videoOpt.resolution,
       watermark: videoOpt.watermark,
-      refs: Array.from(refPaths).map(refObj),
+      refs: Array.from(refPaths).map((p) => refObj(p)),
     }
   }
 

@@ -99,7 +99,32 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     })
   }
 
-  // 从提示词中解析 @名称 引用
+  // 插入外链图片：@https://... 直接落在光标处，并挂入本镜参考图
+  const [urlInput, setUrlInput] = useState('')
+  const insertUrlRef = () => {
+    const url = String(urlInput || '').trim()
+    if (!/^https?:\/\//i.test(url)) return
+    const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
+    const current = field?.value ?? promptValueRef.current
+    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
+    const hasTrigger = current[pos] === '@'
+    const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
+    const next = current.slice(0, pos) + '@' + url + separator + current.slice(pos + (hasTrigger ? 1 : 0))
+    promptValueRef.current = next
+    onPickRefs(seg, Array.from(new Set([...chosen, url])))
+    onPromptChange(seg, next)
+    setUrlInput('')
+    closeRefMenu()
+    requestAnimationFrame(() => {
+      const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
+      if (f) {
+        f.selectionStart = f.selectionEnd = pos + 1 + url.length
+        f.focus()
+      }
+    })
+  }
+
+  // 从提示词中解析 @名称 引用（含 @https://... 外链图片）
   const parsedRefs = (() => {
     if (!promptValue) return []
     const names = new Set()
@@ -111,7 +136,14 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
       const nm = String(r.name || r.id || '').trim()
       if (nm) byName.set(nm, r)
     }
-    return Array.from(names).map((n) => byName.get(n)).filter(Boolean)
+    const out = Array.from(names).map((n) => byName.get(n)).filter(Boolean)
+    // 外链图片引用：@https://... 直接当作一张参考图
+    const urlRe = /@(https?:\/\/[^\s@\[\]]+)/g
+    let um
+    while ((um = urlRe.exec(promptValue)) !== null) {
+      out.push({ path: um[1], url: um[1], name: um[1], role: '参考' })
+    }
+    return out
   })()
 
   return (
@@ -213,6 +245,15 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                 {chosen.map((p) => {
                   const r = byPath.get(p)
+                  // 外链 URL 项不在素材库里，单独显示
+                  if (/^https?:\/\//i.test(String(p || ''))) {
+                    return (
+                      <Chip key={p} size="small" variant="outlined"
+                        label={`参考 · ${p}`}
+                        onDelete={running || mine ? undefined : () => onPickRefs(seg, chosen.filter((x) => x !== p))}
+                        sx={{ height: 21, fontSize: 11, maxWidth: 260 }} />
+                    )
+                  }
                   if (!r) return null
                   return (
                     <Chip key={p} size="small" variant="outlined"
@@ -237,24 +278,27 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               本次生成实际参考（{job.refs.length} 张，点图看大图）
             </Typography>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              {job.refs.map((r, i) => (
-                <Tooltip key={`${r.path}-${i}`} title={`${r.role || '参考'} · ${r.name || ''}`}>
-                  <Box component="a" href={assetImageUrl(r.path)} target="_blank" rel="noreferrer"
-                    sx={{ width: 66, textDecoration: 'none', display: 'block' }}>
-                    <Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考图'}
-                      sx={{
-                        width: 66, height: 56, objectFit: 'cover', borderRadius: 1, display: 'block',
-                        border: '1px solid #e2e8f0', bgcolor: '#fff',
-                      }} />
-                    <Typography sx={{
-                      fontSize: 10.5, color: '#64748b', mt: 0.25, lineHeight: 1.35,
-                      display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-                    }}>
-                      {r.role ? `${r.role} · ${r.name}` : (r.name || '参考图')}
-                    </Typography>
-                  </Box>
-                </Tooltip>
-              ))}
+              {job.refs.map((r, i) => {
+                const src = /^https?:\/\//i.test(String(r.url || r.path || '')) ? (r.url || r.path) : assetImageUrl(r.path)
+                return (
+                  <Tooltip key={`${r.path}-${i}`} title={`${r.role || '参考'} · ${r.name || ''}`}>
+                    <Box component="a" href={src} target="_blank" rel="noreferrer"
+                      sx={{ width: 66, textDecoration: 'none', display: 'block' }}>
+                      <Box component="img" src={src} alt={r.name || '参考图'}
+                        sx={{
+                          width: 66, height: 56, objectFit: 'cover', borderRadius: 1, display: 'block',
+                          border: '1px solid #e2e8f0', bgcolor: '#fff',
+                        }} />
+                      <Typography sx={{
+                        fontSize: 10.5, color: '#64748b', mt: 0.25, lineHeight: 1.35,
+                        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                      }}>
+                        {r.role ? `${r.role} · ${r.name}` : (r.name || '参考图')}
+                      </Typography>
+                    </Box>
+                  </Tooltip>
+                )
+              })}
             </Box>
           </Box>
         )}
@@ -313,6 +357,22 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                 </Box>
               )
             })}
+            {/* 外链图片：粘贴 URL，@ 后直接引用 */}
+            <Box sx={{ borderTop: '1px dashed #e2e8f0', pt: 1, mt: 0.5 }}>
+              <Typography sx={{ fontSize: 10.5, color: '#94a3b8', px: 0.5, mb: 0.4 }}>
+                粘贴图片链接（@ 后直接引用外链）
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 0.5 }}>
+                <TextField size="small" fullWidth placeholder="https://…/img.png"
+                  value={urlInput} onChange={(e) => setUrlInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); insertUrlRef() } }}
+                  sx={{ '& .MuiInputBase-root': { fontSize: 12 } }} />
+                <Button size="small" variant="contained" onClick={insertUrlRef} disabled={!/^https?:\/\//i.test(String(urlInput || '').trim())}
+                  sx={{ minWidth: 0, flex: 'none', fontSize: 12 }}>
+                  引入
+                </Button>
+              </Box>
+            </Box>
           </Box>
         </Popover>
 
@@ -327,7 +387,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 'none' }}>引用：</Typography>
             {parsedRefs.map((r) => (
               <Tooltip key={r.path} title={`${r.role || '参考'} · ${r.name || r.id}`}>
-                <Box component="img" src={assetImageUrl(r.path)} sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', border: '1px solid #e2e8f0', cursor: 'help' }} />
+                <Box component="img" src={/^https?:\/\//i.test(String(r.path || '')) ? r.path : assetImageUrl(r.path)}
+                  sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', border: '1px solid #e2e8f0', cursor: 'help' }} />
               </Tooltip>
             ))}
           </Box>
