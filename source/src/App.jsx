@@ -326,7 +326,7 @@ export default function App() {
   const [sceneState, setSceneState] = useState(emptyAsset())
   const [propState, setPropState] = useState(emptyAsset())
   const [assetRatio, setAssetRatio] = useState({ scenes: '16:9', props: '1:1' })
-  // 本地图库：第 3/4/5 步共用，缩略图可拖到角色/场景/道具卡片上
+  // 本地图库：第 3 步「参考图」共用，缩略图可拖到角色/场景/道具卡片上
   const [localRefs, setLocalRefs] = useState([])
   const [galBusy, setGalBusy] = useState(false)
   const [assetMeta, setAssetMeta] = useState({ scenes: {}, props: {} })
@@ -1017,7 +1017,7 @@ export default function App() {
     if (active >= 5 && !sbItems.length) loadSb()
   }, [active, sbItems.length, loadSb])
 
-  // ---------- 本地图库 & 参考图指派（第 3/4/5 步） ----------
+  // ---------- 本地图库 & 参考图指派（第 3 步「参考图」） ----------
   const refreshLocalRefs = async () => {
     try { const d = await listLocalRefs(); setLocalRefs(d.images || []) } catch { /* 静默 */ }
   }

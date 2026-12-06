@@ -390,7 +390,7 @@ export function AssetBlock({
 
   return (
     <Box>
-      <StepTitle num={isScene ? '4' : '5'}>{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
+      <StepTitle num="3">{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         {isScene
           ? '出图会以「原片画面」为基准还原场景：拆解时已自动为每个场景匹配关键帧，也可以在每个槽位上自己换一帧；把本地图拖到槽位上则直接替代 AI 图。'

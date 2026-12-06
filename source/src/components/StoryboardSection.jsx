@@ -114,7 +114,7 @@ export default function StoryboardSection({
 
   return (
     <Box>
-      <StepTitle num="6">分镜提示词</StepTitle>
+      <StepTitle num="4">分镜提示词</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         把第 1 步拆出的分镜表，逐镜改写成能直接执行的文字分镜脚本。
         {rule === 'seedance25'

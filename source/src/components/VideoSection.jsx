@@ -241,10 +241,10 @@ export default function VideoSection({
 
   return (
     <Box>
-      <StepTitle num="7">视频生成</StepTitle>
+      <StepTitle num="5">视频生成</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         按镜头逐条生成 mp4。排队和生成需要时间（一条通常 1～3 分钟），可以离开这个页面，回来会接着查进度。
-        每镜可以把角色设定图、场景图、道具图一起挂上去（第 3/4/5 步拖进去的本地图也会出现在这里），
+        每镜可以把角色设定图、场景图、道具图一起挂上去（第 3 步「参考图」里拖进去的本地图也会出现在这里），
         每张图都会带着自己的名称传给模型，让它知道哪张图对应哪个人、哪个场景、哪件道具。
       </Typography>
 

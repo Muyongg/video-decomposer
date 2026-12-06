@@ -103,7 +103,7 @@ export const deleteLocalRef = (relPath) => api('/api/local_ref', {
   body: JSON.stringify({ path: relPath }),
 })
 
-// 本地图库（第 3/4/5 步共用，可拖到角色/场景/道具卡片上）
+// 本地图库（第 3 步「参考图」共用，可拖到角色/场景/道具卡片上）
 export const listLocalRefs = () => api('/api/local_refs')
 
 // 把图库里的图指派给某个角色/场景/道具；指派后优先于 AI 生成的图
