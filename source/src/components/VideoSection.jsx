@@ -81,11 +81,10 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     onPromptChange(seg, val)
   }
 
-  // 素材图转成公网可访问的绝对 URL（方舟要能直接拉取）
-  const toAssetUrl = (r) => {
-    const raw = String(r?.url || r?.path || '')
-    if (/^https?:\/\//i.test(raw)) return raw
-    try { return new URL(assetImageUrl(raw), window.location.origin).href } catch { return assetImageUrl(raw) }
+  // 素材在提示词里的显示名：优先用素材名，没有名字才退回路径
+  const refLabel = (r) => {
+    const nm = String(r?.name || r?.id || '').trim()
+    return nm || String(r?.path || r?.url || '').trim()
   }
 
   // 把一段文本插入到当前光标位置（@ 触发时吞掉那个 @；前面紧贴文字时自动补一个空格）
@@ -110,42 +109,46 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     })
   }
 
-  // 选素材：@ 出去的是一张图片的 URL，直接当参考图提交
+  // 选素材：@ 出去的是这张图的名字，图片本身挂进本镜参考图提交
   const insertRefTag = (r) => {
-    const url = toAssetUrl(r)
     onPickRefPath?.(seg, r.path)
-    onPickRefs(seg, Array.from(new Set([...chosen, url])))
-    insertAtCursor('@' + url)
+    onPickRefs(seg, Array.from(new Set([...chosen, r.path])))
+    insertAtCursor('@' + refLabel(r))
   }
 
-  // 手贴外链图片：@https://...
-  const [urlInput, setUrlInput] = useState('')
-  const insertUrlRef = () => {
-    const url = String(urlInput || '').trim()
-    if (!/^https?:\/\//i.test(url)) return
-    onPickRefs(seg, Array.from(new Set([...chosen, url])))
-    setUrlInput('')
-    insertAtCursor('@' + url)
-  }
-
-  // 从提示词中解析 @名称 引用（含 @https://... 外链图片）
+  // 从提示词中解析 @素材名 引用
   const parsedRefs = (() => {
     if (!promptValue) return []
-    const names = new Set()
-    const re = /@([^\s\[\]]+)/g
-    let m
-    while ((m = re.exec(promptValue)) !== null) names.add(m[1])
-    const byName = new Map()
-    for (const r of refs) {
-      const nm = String(r.name || r.id || '').trim()
-      if (nm) byName.set(nm, r)
-    }
-    const out = Array.from(names).map((n) => byName.get(n)).filter(Boolean)
-    // 外链图片引用：@https://... 直接当作一张参考图
-    const urlRe = /@(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/g
-    let um
-    while ((um = urlRe.exec(promptValue)) !== null) {
-      out.push({ path: um[1], url: um[1], name: um[1], role: '参考' })
+    const pool = Array.isArray(refs) ? refs : []
+    const names = pool
+      .map((r) => String(r.name || r.id || '').trim())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+    const s = String(promptValue)
+    const out = []
+    const seen = new Set()
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] !== '@') continue
+      const rest = s.slice(i + 1)
+      const urlM = /^(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/.exec(rest)
+      if (urlM) {
+        if (!seen.has(urlM[1])) {
+          seen.add(urlM[1])
+          out.push({ path: urlM[1], url: urlM[1], name: urlM[1], role: '参考' })
+        }
+        i += urlM[1].length
+        continue
+      }
+      // 用素材库真实名称匹配，避免名称里带空格或中文标点被截断
+      const nm = names.find((candidate) => rest.startsWith(candidate))
+      if (nm) {
+        if (!seen.has('n:' + nm)) {
+          seen.add('n:' + nm)
+          const hit = pool.find((x) => String(x.name || x.id || '').trim() === nm)
+          if (hit) out.push(hit)
+        }
+        i += nm.length
+      }
     }
     return out
   })()
@@ -340,7 +343,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
           <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
-            可直接改提示词，输入 @ 引入素材图片（@ 出来是图片链接，会作为本镜参考图提交）
+            可直接改提示词，输入 @ 插入素材名（该图片会自动作为本镜参考图提交）
           </Typography>
         </Box>
         <Box ref={promptFieldRef} sx={{
@@ -424,22 +427,11 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                 </Box>
               )
             })}
-            {/* 外链图片：粘贴 URL，@ 后直接引用 */}
-            <Box sx={{ borderTop: '1px dashed #e2e8f0', pt: 1, mt: 0.5 }}>
-              <Typography sx={{ fontSize: 10.5, color: '#94a3b8', px: 0.5, mb: 0.4 }}>
-                粘贴图片链接（@ 后直接引用外链）
+            {!refs.length && (
+              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', px: 0.5, py: 1 }}>
+                还没有可引用的素材
               </Typography>
-              <Box sx={{ display: 'flex', gap: 0.5 }}>
-                <TextField size="small" fullWidth placeholder="https://…/img.png"
-                  value={urlInput} onChange={(e) => setUrlInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); insertUrlRef() } }}
-                  sx={{ '& .MuiInputBase-root': { fontSize: 12 } }} />
-                <Button size="small" variant="contained" onClick={insertUrlRef} disabled={!/^https?:\/\//i.test(String(urlInput || '').trim())}
-                  sx={{ minWidth: 0, flex: 'none', fontSize: 12 }}>
-                  引入
-                </Button>
-              </Box>
-            </Box>
+            )}
           </Box>
         </Popover>
 
