@@ -114,6 +114,10 @@ export const clearAssignedRef = (kind, id) => api(
 )
 export const getAssets = (kind) => api(`/api/assets?kind=${encodeURIComponent(kind)}`)
 
+// 资产库：本项目所有图片资产汇总（人物/场景/道具/本地图）
+export const getAssetLibrary = () => api('/api/asset_library')
+export const deleteAsset = (payload) => post('/api/delete_asset', payload)
+
 // 阶段二：拆解。发起后立刻返回任务状态，用 jobStatus 轮询结果
 // （线上入口有反向代理，同步等几十秒会被掐成 504，后端已改成后台任务）
 export const decompose = (payload) => post('/api/decompose', payload)

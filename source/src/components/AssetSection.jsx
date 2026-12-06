@@ -307,6 +307,10 @@ export function CharacterViews({
               onClick={() => onGenAll(remain.map((x) => x.id))} sx={{ minWidth: 180 }}>
               {!remain.length ? '全部人物已出图' : `生成剩下 ${remain.length} 个角色`}
             </Button>
+            <Button variant="outlined" startIcon={<FileUploadIcon />} disabled={busy || !charId}
+              onClick={handleReplace} sx={{ minWidth: 140 }}>
+              上传本地图
+            </Button>
           </Box>
 
           <Msg text={state.msg} kind={state.kind} />
@@ -333,6 +337,10 @@ export function CharacterViews({
                 <Typography className="hint-text">
                   {curName}还没出图，点上面按钮生成
                 </Typography>
+                <Button variant="outlined" size="small" startIcon={<FileUploadIcon />}
+                  disabled={busy || !charId} onClick={handleReplace} sx={{ mt: 1.5 }}>
+                  或从本地上传一张图
+                </Button>
               </Box>
             )}
         </>
@@ -552,6 +560,95 @@ export function AssetBlock({
         <DialogActions sx={{ px: 3, py: 1.5 }}>
           <Button onClick={() => setDelId('')} color="inherit">取消</Button>
           <Button variant="contained" color="error" onClick={() => { onDelete?.(delId); setDelId('') }} sx={{ minWidth: 88 }}>
+            删除
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  )
+}
+
+// 资产库：把本项目所有图片资产（人物/场景/道具/本地图）汇总到一个看板
+export function AssetLibrary({ groups = [], busy, onDelete }) {
+  const [zoom, setZoom] = useState('')
+  const [del, setDel] = useState(null)
+  const total = groups.reduce((s, g) => s + (g.items?.length || 0), 0)
+
+  return (
+    <Box>
+      <StepTitle num="3">资产库 · 本项目所有图片</StepTitle>
+      <Typography className="hint-text" sx={{ mb: 1.5 }}>
+        人物设定图、场景图、道具图、本地上传的图都汇总在这里，一眼看全；点图看大图，右上角垃圾桶可删除。
+        {total > 0 && ` 共 ${total} 张。`}
+      </Typography>
+
+      {!groups.length ? (
+        <Box className="empty-state" sx={{ py: 5 }}>
+          <ImageIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+          <Typography className="hint-text">还没有任何图片资产，先去生成或上传</Typography>
+        </Box>
+      ) : (
+        groups.map((g) => (
+          <Box key={g.kind} sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#334155', mb: 1 }}>
+              {g.label}（{g.items?.length || 0}）
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+              {(g.items || []).map((it) => (
+                <Box key={g.kind + ':' + it.id} className="lib-card fade-in" sx={{ position: 'relative', width: 132 }}>
+                  <Box component="img" src={assetImageUrl(it.path)} alt={it.name}
+                    onClick={() => setZoom(assetImageUrl(it.path))}
+                    sx={{
+                      width: '100%', aspectRatio: '1/1', objectFit: 'cover', borderRadius: 2,
+                      cursor: 'zoom-in', bgcolor: '#f1f5f9', border: '1px solid #e6ebf2',
+                    }} />
+                  <Tooltip title="删除这张图">
+                    <IconButton size="small" disabled={busy}
+                      onClick={() => setDel({ kind: g.kind, id: it.id, name: it.name })}
+                      sx={{ position: 'absolute', top: 4, right: 4, bgcolor: 'rgba(255,255,255,.9)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                      <DeleteOutlineIcon sx={{ fontSize: 15, color: '#b91c1c' }} />
+                    </IconButton>
+                  </Tooltip>
+                  <Box sx={{ mt: 0.5 }}>
+                    <Typography sx={{ fontSize: 11, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {it.name}
+                    </Typography>
+                    <Chip size="small" variant="outlined"
+                      label={it.source === 'local' ? '本地' : 'AI'}
+                      sx={{ fontSize: 10, height: 16, mt: 0.3, color: it.source === 'local' ? '#0f766e' : '#1d4ed8', borderColor: it.source === 'local' ? '#99f6e4' : '#bfdbfe' }} />
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        ))
+      )}
+
+      {/* 大图预览 */}
+      <Dialog open={!!zoom} onClose={() => setZoom('')} maxWidth="lg"
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3, bgcolor: '#0f172a' } }}>
+        {zoom && (
+          <Box sx={{ p: 1, display: 'grid', placeItems: 'center' }}>
+            <Box component="img" src={zoom} sx={{ maxWidth: '100%', maxHeight: '76vh', objectFit: 'contain', borderRadius: 1 }} />
+          </Box>
+        )}
+      </Dialog>
+
+      {/* 删除确认 */}
+      <Dialog open={!!del} onClose={() => setDel(null)} maxWidth="xs" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这张图？</Typography>
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+            「<b>{del?.name}</b>」会被删除，删除后不可恢复。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setDel(null)} color="inherit">取消</Button>
+          <Button variant="contained" color="error" disabled={busy}
+            onClick={() => { onDelete?.(del.kind, del.id); setDel(null) }} sx={{ minWidth: 88 }}>
             删除
           </Button>
         </DialogActions>

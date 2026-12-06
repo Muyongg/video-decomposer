@@ -1420,6 +1420,132 @@ app.get('/api/assets', wrap((req, res) => {
   res.json({ ok: true, items })
 }))
 
+// ---------- 资产库：本项目所有图片资产汇总（人物/场景/道具/本地图），统一看板 ----------
+app.get('/api/asset_library', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const result = readLatest(dir)
+  const ov = readOverrides(dir)
+
+  const charName = {}
+  for (const c of (Array.isArray(result.characters) ? result.characters : [])) charName[String(c.char_id || '')] = String(c.name || '').trim()
+  const scName = {}
+  for (const s of (Array.isArray(result.scenes) ? result.scenes : [])) {
+    const id = String(s.scene_id || s.name || '').trim()
+    scName[id] = String(s.description || s.name || id).trim()
+  }
+  const propName = {}
+  for (const p of (Array.isArray(result.props) ? result.props : [])) {
+    const id = String(p.prop_id || p.name || '').trim()
+    propName[id] = String(p.name || id).trim()
+  }
+
+  let storedChars = []
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'characters.json'), 'utf8'))
+    storedChars = Array.isArray(raw) ? raw : (raw.characters || [])
+  } catch { /* ignore */ }
+  const charSource = (id) => {
+    const rec = storedChars.find((x) => String(x.char_id || '').replace(/[^\w\-]/g, '_') === id)
+    return rec?.source === 'local' ? 'local' : 'gen'
+  }
+
+  const groups = []
+
+  // 人物设定图
+  const charItems = []
+  const charDir = path.join(dir, 'characters')
+  if (fs.existsSync(charDir)) {
+    for (const sub of fs.readdirSync(charDir).sort()) {
+      const sd = path.join(charDir, sub)
+      if (!fs.statSync(sd).isDirectory()) continue
+      const sheet = fs.readdirSync(sd).find((f) => /^sheet\.(png|jpe?g|webp)$/i.test(f))
+      if (!sheet) continue
+      charItems.push({ id: sub, name: charName[sub] || sub, path: `characters/${sub}/${sheet}`, source: charSource(sub) })
+    }
+  }
+  if (charItems.length) groups.push({ kind: 'char', label: '人物设定图', items: charItems })
+
+  // 场景 / 道具（本地覆盖优先）
+  const collect = (kd, nameMap, label) => {
+    const items = []
+    const kdDir = path.join(dir, kd)
+    if (fs.existsSync(kdDir)) {
+      for (const f of fs.readdirSync(kdDir).sort()) {
+        if (!/\.(png|jpe?g|webp)$/i.test(f)) continue
+        const id = f.replace(/\.\w+$/, '')
+        const o = ov[ovKey(kd, id)]
+        items.push(o
+          ? { id, name: o.name || nameMap[id] || id, path: o.path, source: 'local' }
+          : { id, name: nameMap[id] || id, path: `${kd}/${f}`, source: 'gen' })
+      }
+    }
+    // 只有本地覆盖、没有 gen 图的，也要列出来
+    for (const [k, v] of Object.entries(ov)) {
+      const [kdn, id] = k.split(':')
+      if (kdn !== kd || items.some((x) => x.id === id)) continue
+      items.push({ id, name: v.name || nameMap[id] || id, path: v.path, source: 'local' })
+    }
+    if (items.length) groups.push({ kind: kd === 'scenes' ? 'scene' : 'prop', label, items })
+  }
+  collect('scenes', scName, '场景图')
+  collect('props', propName, '道具图')
+
+  // 本地图库
+  const localItems = []
+  const ld = path.join(dir, LOCAL_REF_DIR)
+  for (const it of readLocalRefMeta(dir)) {
+    const f = String(it.file || '')
+    if (!f || !fs.existsSync(path.join(ld, f))) continue
+    localItems.push({ id: f.replace(/\.\w+$/, ''), name: String(it.name || f), path: `${LOCAL_REF_DIR}/${f}`, source: 'local' })
+  }
+  if (localItems.length) groups.push({ kind: 'local', label: '本地图库', items: localItems })
+
+  res.json({ ok: true, groups, total: groups.reduce((s, g) => s + g.items.length, 0) })
+}))
+
+// 删除任意资产（人物/场景/道具/本地图）
+app.post('/api/delete_asset', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const kind = String(req.body?.kind || '')
+  const id = safeId(req.body?.id)
+  if (!['char', 'scene', 'prop', 'local'].includes(kind)) throw new Error('资产类型无效')
+  if (!id) throw new Error('缺少资产编号')
+
+  if (kind === 'local') {
+    const meta = readLocalRefMeta(dir)
+    const it = meta.find((x) => String(x.file || '').replace(/\.\w+$/, '') === id)
+    const file = it?.file || ''
+    if (file) { try { fs.rmSync(path.join(dir, LOCAL_REF_DIR, file), { force: true }) } catch { /* ignore */ } }
+    writeLocalRefMeta(dir, meta.filter((x) => x.file !== file))
+    return res.json({ ok: true })
+  }
+
+  if (kind === 'char') {
+    try { fs.rmSync(path.join(dir, 'characters', id), { recursive: true, force: true }) } catch { /* ignore */ }
+    const storedPath = path.join(dir, 'characters.json')
+    if (fs.existsSync(storedPath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(storedPath, 'utf8'))
+        const list = Array.isArray(raw) ? raw : (raw.characters || [])
+        fs.writeFileSync(storedPath, JSON.stringify(list.filter((x) => String(x.char_id || '').replace(/[^\w\-]/g, '_') !== id), null, 2), 'utf8')
+      } catch { /* ignore */ }
+    }
+    return res.json({ ok: true })
+  }
+
+  const kd = kind === 'scene' ? 'scenes' : 'props'
+  for (const d of [path.join(dir, kd), path.join(dir, OVERRIDE_DIR, kd)]) {
+    if (!fs.existsSync(d)) continue
+    for (const f of fs.readdirSync(d)) {
+      if (f.replace(/\.\w+$/, '') === id) { try { fs.rmSync(path.join(d, f), { force: true }) } catch { /* ignore */ } }
+    }
+  }
+  const ov = readOverrides(dir)
+  delete ov[ovKey(kd, id)]
+  writeOverrides(dir, ov)
+  res.json({ ok: true })
+}))
+
 // 本会话的费用统计（只统计该会话自己的调用，按标签页隔离）
 app.get('/api/usage', wrap((req, res) => {
   const { dir } = sessionDir(req, res)

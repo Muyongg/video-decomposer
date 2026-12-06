@@ -16,7 +16,7 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
 import UploadSection from './components/UploadSection.jsx'
 import DecomposeSection from './components/DecomposeSection.jsx'
 import ResultSection from './components/ResultSection.jsx'
-import { CharacterViews, AssetBlock } from './components/AssetSection.jsx'
+import { CharacterViews, AssetBlock, AssetLibrary } from './components/AssetSection.jsx'
 import LocalGallery from './components/LocalGallery.jsx'
 import StoryboardSection from './components/StoryboardSection.jsx'
 import VideoSection from './components/VideoSection.jsx'
@@ -26,7 +26,7 @@ import {
   getStoryboard, getStoryboardPrompts, genStoryboardPrompts, saveStoryboardPrompts,
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
-  replaceCharacterImage, updateCharacter, deleteProp,
+  replaceCharacterImage, updateCharacter, deleteProp, getAssetLibrary, deleteAsset,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject, renameProject,
 } from './core/api.js'
 import {
@@ -276,7 +276,8 @@ function useCountUp(target, dur = 620) {
 export default function App() {
   const [active, setActive] = useState(0)
   const [done, setDone] = useState({})
-  const [refTab, setRefTab] = useState('char') // 参考图子标签：char 人物 / scene 场景 / prop 道具
+  const [refTab, setRefTab] = useState('char') // 参考图子标签：char 人物 / scene 场景 / prop 道具 / lib 资产库
+  const [assetLib, setAssetLib] = useState({ groups: [], total: 0 })
   const [videos, setVideos] = useState([])
   const [selected, setSelected] = useState('')
   const [cfg, setCfg] = useState(() => {
@@ -759,6 +760,11 @@ export default function App() {
 
   const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1') => {
     const label = kind === 'scenes' ? '场景' : '道具'
+    const list = kind === 'scenes' ? (Array.isArray(result?.scenes) ? result.scenes : []) : (Array.isArray(result?.props) ? result.props : [])
+    if (!list.length) {
+      (kind === 'scenes' ? setSceneState : setPropState)({ msg: `拆解结果里没有${label}，无需生成`, kind: 'ok' })
+      return 0
+    }
     const promptsApi = kind === 'scenes' ? genScenesPrompts : genPropsPrompts
     const genApi = kind === 'scenes' ? genScenes : genProps
     const setState = kind === 'scenes' ? setSceneState : setPropState
@@ -1139,17 +1145,43 @@ export default function App() {
     } catch (e) { notify(`删除失败：${e.message}`, 'error') }
   }
 
-  // 进入第 3/4 步时，把已生成的和已被本地图覆盖的资产读回来
+  // 资产库：拉取本项目所有图片资产汇总
+  const refreshAssetLib = async () => {
+    try { const d = await getAssetLibrary(); setAssetLib({ groups: d.groups || [], total: d.total || 0 }) } catch { /* 静默 */ }
+  }
+  const handleDeleteAsset = async (kind, id) => {
+    try {
+      await deleteAsset({ kind, id })
+      await refreshAssetLib()
+      // 同步前端对应状态，避免删除后残留
+      if (kind === 'char') {
+        setCharViews((m) => { const n = { ...m }; delete n[id]; return n })
+        setCharState({ msg: '已删除该人物的设定图，可重新生成或上传', kind: 'ok' })
+      } else if (kind === 'scene') {
+        await reloadAssets('scenes')
+      } else if (kind === 'prop') {
+        await reloadAssets('props')
+        setResult((r) => r ? { ...r, props: (r.props || []).filter((p) => String(p.prop_id || p.name) !== id) } : r)
+      } else if (kind === 'local') {
+        await refreshLocalRefs()
+      }
+      notify('已删除')
+    } catch (e) { notify(`删除失败：${e.message}`, 'error') }
+  }
+
+  // 进入「参考图」步骤时，按子标签把已生成的和已被本地图覆盖的资产读回来
   useEffect(() => {
-    if (active === 3) reloadAssets('scenes')
-    if (active === 4) reloadAssets('props')
-  }, [active])
+    if (active !== 2) return
+    if (refTab === 'scene') reloadAssets('scenes')
+    if (refTab === 'prop') reloadAssets('props')
+    if (refTab === 'lib') refreshAssetLib()
+  }, [active, refTab])
 
   // 进入「参考图」步骤的场景子标签时拉一次原片关键帧，供场景图当参考
   useEffect(() => {
-    if (active !== 3) return
+    if (active !== 2 || refTab !== 'scene') return
     getFrames().then((d) => setFrames(d.frames || [])).catch(() => {})
-  }, [active])
+  }, [active, refTab])
 
   // 拆解结果里每个场景都带了「最能代表它的关键帧序号」，据此预选原片画面
   useEffect(() => {
@@ -1175,7 +1207,7 @@ export default function App() {
 
   // 进入第 5 步时拉一次可用首帧参考图
   useEffect(() => {
-    if (active !== 6 || refImages.length) return
+    if (active !== 4 || refImages.length) return
     getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
   }, [active, refImages.length])
 
@@ -1185,7 +1217,7 @@ export default function App() {
 
   // 素材清单到手后按提示词自动预填一次（手动改过的镜头不覆盖）
   useEffect(() => {
-    if (active !== 6 || !refImages.length || !sbItems.length) return
+    if (active !== 4 || !refImages.length || !sbItems.length) return
     setShotRefs((prev) => {
       const next = { ...prev }
       let changed = false
@@ -1201,7 +1233,7 @@ export default function App() {
 
   // 第 5 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
   useEffect(() => {
-    if (active !== 6) return undefined
+    if (active !== 4) return undefined
     let alive = true
     const tick = () => { if (alive) pollOnce() }
     tick()
@@ -1226,7 +1258,9 @@ export default function App() {
     setStage('all'); setFlowLog([])
     try {
       pushLog('① 开始拆解视频…')
-      const { chars } = await doDecompose()
+      const { chars, data } = await doDecompose()
+      const scenes = Array.isArray(data?.result?.scenes) ? data.result.scenes : []
+      const props = Array.isArray(data?.result?.props) ? data.result.props : []
       pushLog(`✓ 拆解完成，识别 ${chars.length} 个人物`)
       setActive(1)
       await new Promise((r) => setTimeout(r, 300))
@@ -1245,17 +1279,27 @@ export default function App() {
         setCharState({ msg: `${chars.length} 个角色的设定图全部完成`, kind: 'ok' })
         pushLog(`✓ 人物设定图完成（${chars.length} 个角色）`)
         await new Promise((r) => setTimeout(r, 300))
+      } else {
+        pushLog('② 没有人物，跳过人物设定图')
       }
 
-      pushLog('③ 生成场景参考图…')
-      const sn = await doAsset('scenes', assetRatio.scenes)
-      pushLog(`✓ 场景参考图完成（${sn} 张）`)
+      if (scenes.length) {
+        pushLog('③ 生成场景参考图…')
+        const sn = await doAsset('scenes', assetRatio.scenes)
+        pushLog(`✓ 场景参考图完成（${sn} 张）`)
+      } else {
+        pushLog('③ 没有场景，跳过场景图')
+      }
       setActive(2); setRefTab('scene')
       await new Promise((r) => setTimeout(r, 300))
 
-      pushLog('④ 生成道具参考图…')
-      const pn = await doAsset('props', assetRatio.props)
-      pushLog(`✓ 道具参考图完成（${pn} 张）`)
+      if (props.length) {
+        pushLog('④ 生成道具参考图…')
+        const pn = await doAsset('props', assetRatio.props)
+        pushLog(`✓ 道具参考图完成（${pn} 张）`)
+      } else {
+        pushLog('④ 没有道具，跳过道具图')
+      }
       setActive(2); setRefTab('prop')
       await new Promise((r) => setTimeout(r, 300))
 
@@ -1331,6 +1375,7 @@ export default function App() {
           { key: 'char', label: `人物${characters.length ? `（${characters.length}）` : ''}` },
           { key: 'scene', label: `场景${(result?.scenes || []).length ? `（${(result?.scenes || []).length}）` : ''}` },
           { key: 'prop', label: `道具${(result?.props || []).length ? `（${(result?.props || []).length}）` : ''}` },
+          { key: 'lib', label: `资产库${assetLib.total ? `（${assetLib.total}）` : ''}` },
         ]
         return (
           <Box>
@@ -1371,6 +1416,9 @@ export default function App() {
                   onDelete={handleDeleteProp}
                   ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
               </>
+            )}
+            {refTab === 'lib' && (
+              <AssetLibrary groups={assetLib.groups} busy={busy} onDelete={handleDeleteAsset} />
             )}
           </Box>
         )
