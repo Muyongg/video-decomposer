@@ -905,12 +905,12 @@ export default function App() {
   const matchRefs = (it, list) => {
     const text = [it?.prompt, it?.plot, it?.dialogue, it?.shot].filter(Boolean).join(' ')
     if (!text) return []
-    // 从提示词中解析 [ref:角色:名称] / [ref:场景:名称] / [ref:道具:名称] 引用标记
+    // 从提示词中解析引用标记：支持 [ref:角色:名称] 和 @名称 两种格式
     const refTags = []
-    const tagRe = /\[ref:([^:\]]+):([^\]]+)\]/g
+    const tagRe = /(?:\[ref:[^:\]]+:([^\]]+)\]|@([^\s\[\]]+))/g
     let m
     while ((m = tagRe.exec(text)) !== null) {
-      refTags.push({ role: m[1], name: m[2] })
+      refTags.push(m[1] || m[2])
     }
     // 只匹配非本地图：本地图的文件名通常不会出现在提示词里，避免误匹配
     const pool = (Array.isArray(list) ? list : []).filter((r) => r.kind !== '本地图')
@@ -922,8 +922,8 @@ export default function App() {
     }
     const hit = new Set()
     // 优先按引用标记匹配
-    for (const tag of refTags) {
-      const r = byName.get(tag.name)
+    for (const name of refTags) {
+      const r = byName.get(name)
       if (r) hit.add(r.path)
     }
     // 补充按名称子串匹配（兼容没有引用标记的旧提示词）

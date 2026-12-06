@@ -77,8 +77,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   }
 
   const insertRefTag = (r) => {
-    const kindMap = { 人物: '角色', 场景: '场景', 道具: '道具', 本地图: '本地' }
-    const tag = `[ref:${kindMap[r.kind] || r.role || '参考'}:${r.name || r.id}]`
+    const tag = `@${r.name || r.id}`
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
     const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? promptValue.length)
     const next = promptValue.slice(0, pos) + tag + promptValue.slice(pos + 1) // 替换掉 @
@@ -93,6 +92,21 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
       }
     })
   }
+
+  // 从提示词中解析 @名称 引用
+  const parsedRefs = (() => {
+    if (!promptValue) return []
+    const names = new Set()
+    const re = /@([^\s\[\]]+)/g
+    let m
+    while ((m = re.exec(promptValue)) !== null) names.add(m[1])
+    const byName = new Map()
+    for (const r of refs) {
+      const nm = String(r.name || r.id || '').trim()
+      if (nm) byName.set(nm, r)
+    }
+    return Array.from(names).map((n) => byName.get(n)).filter(Boolean)
+  })()
 
   return (
     <Box className="fade-up" sx={{
@@ -293,6 +307,17 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           <Typography sx={{ fontSize: 11.5, color: '#b91c1c', bgcolor: '#fef2f2', borderRadius: 1, px: 1, py: 0.5 }}>
             {job.error}
           </Typography>
+        )}
+        {/* 提示词中引用的图片缩略图 */}
+        {parsedRefs.length > 0 && (
+          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 'none' }}>引用：</Typography>
+            {parsedRefs.map((r) => (
+              <Tooltip key={r.path} title={`${r.role || '参考'} · ${r.name || r.id}`}>
+                <Box component="img" src={assetImageUrl(r.path)} sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', border: '1px solid #e2e8f0', cursor: 'help' }} />
+              </Tooltip>
+            ))}
+          </Box>
         )}
       </Box>
     </Box>
