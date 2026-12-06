@@ -57,6 +57,42 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   promptValueRef.current = promptValue
   const atPosRef = useRef(-1) // 记录 @ 符号的位置
 
+  // 找出提示词里所有 @引用 的位置，删除时可以整段删掉（只影响提示词文字，不动参考图列表）
+  const refSpans = (s) => {
+    const src = String(s || '')
+    const spans = []
+    for (let i = 0; i < src.length; i++) {
+      if (src[i] !== '@') continue
+      const rest = src.slice(i + 1)
+      const urlM = /^(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/.exec(rest)
+      if (urlM) { spans.push({ start: i, end: i + 1 + urlM[1].length, label: urlM[1] }); i += urlM[1].length; continue }
+      const nm = refNamesForHighlight.find((n) => rest.startsWith(n))
+      if (nm) { spans.push({ start: i, end: i + 1 + nm.length, label: nm }); i += nm.length }
+    }
+    return spans
+  }
+
+  // 退格/删除到引用边界时，整段删掉 @名称，并同步移除这张参考图
+  const handlePromptKeyDown = (e) => {
+    if (e.key !== 'Backspace' && e.key !== 'Delete') return
+    const field = e.currentTarget
+    const s = String(field.value || '')
+    if (field.selectionStart !== field.selectionEnd) return
+    const caret = field.selectionStart
+    const hit = e.key === 'Backspace'
+      ? refSpans(s).find((sp) => sp.end === caret)
+      : refSpans(s).find((sp) => sp.start === caret)
+    if (!hit) return
+    e.preventDefault()
+    const next = s.slice(0, hit.start) + s.slice(hit.end)
+    promptValueRef.current = next
+    onPromptChange(seg, next)
+    requestAnimationFrame(() => {
+      const f = promptFieldRef.current?.querySelector('textarea')
+      if (f) { f.selectionStart = f.selectionEnd = hit.start; f.focus() }
+    })
+  }
+
   const closeRefMenu = () => {
     setRefMenuOpen(false)
     setRefMenuAnchor(null)
@@ -391,6 +427,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             component="textarea"
             value={promptValue}
             onChange={handlePromptChange}
+            onKeyDown={handlePromptKeyDown}
             onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.target.scrollTop }}
             placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
             rows={3}
