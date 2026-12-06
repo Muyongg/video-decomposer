@@ -905,15 +905,41 @@ export default function App() {
   const matchRefs = (it, list) => {
     const text = [it?.prompt, it?.plot, it?.dialogue, it?.shot].filter(Boolean).join(' ')
     if (!text) return []
+    // 从提示词中解析 [ref:角色:名称] / [ref:场景:名称] / [ref:道具:名称] 引用标记
+    const refTags = []
+    const tagRe = /\[ref:([^:\]]+):([^\]]+)\]/g
+    let m
+    while ((m = tagRe.exec(text)) !== null) {
+      refTags.push({ role: m[1], name: m[2] })
+    }
     // 只匹配非本地图：本地图的文件名通常不会出现在提示词里，避免误匹配
     const pool = (Array.isArray(list) ? list : []).filter((r) => r.kind !== '本地图')
-    const hit = pool.filter((r) => {
+    const byPath = new Map(pool.map((r) => [r.path, r]))
+    const byName = new Map()
+    for (const r of pool) {
       const nm = String(r.name || '').trim()
-      return nm.length >= 2 && text.includes(nm)
-    })
+      if (nm.length >= 2) byName.set(nm, r)
+    }
+    const hit = new Set()
+    // 优先按引用标记匹配
+    for (const tag of refTags) {
+      const r = byName.get(tag.name)
+      if (r) hit.add(r.path)
+    }
+    // 补充按名称子串匹配（兼容没有引用标记的旧提示词）
+    for (const r of pool) {
+      if (hit.has(r.path)) continue
+      const nm = String(r.name || '').trim()
+      if (nm.length >= 2 && text.includes(nm)) hit.add(r.path)
+    }
     // 角色优先，其次场景，最后道具；总数不超过接口能收的上限
     const order = { 角色: 0, 场景: 1, 道具: 2 }
-    return hit.sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3)).slice(0, REF_MAX).map((r) => r.path)
+    return Array.from(hit)
+      .map((p) => byPath.get(p))
+      .filter(Boolean)
+      .sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3))
+      .slice(0, REF_MAX)
+      .map((r) => r.path)
   }
 
   const clipPayload = (it) => {
