@@ -1225,22 +1225,20 @@ export default function App() {
     })
   }, [frames, result])
 
-  // 进入第 5 步时拉一次可用首帧参考图，并把本地上传的图也合并进来
+  // 进入第 5 步时拉一次可用参考图（含已指派的本地图覆盖）
   useEffect(() => {
     if (active !== 4 || refImages.length) return
     getRefImages().then((d) => {
       const ai = (d.images || []).map((r) => ({ ...r, role: r.role || '参考' }))
-      const local = (localRefs || []).map((r) => ({ ...r, kind: '本地图', role: '本地' }))
-      setRefImages([...ai, ...local])
+      setRefImages(ai)
     }).catch(() => {})
-  }, [active, refImages.length, localRefs.length])
+  }, [active, refImages.length])
 
   const refreshRefImages = async () => {
     try {
       const d = await getRefImages()
       const ai = (d.images || []).map((r) => ({ ...r, role: r.role || '参考' }))
-      const local = (localRefs || []).map((r) => ({ ...r, kind: '本地图', role: '本地' }))
-      setRefImages([...ai, ...local])
+      setRefImages(ai)
     } catch { /* 静默 */ }
   }
 

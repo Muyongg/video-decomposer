@@ -11,12 +11,12 @@ import { Msg, StepTitle } from './Common.jsx'
 import { assetImageUrl } from '../core/api.js'
 import { VIDEO_RATIOS, VIDEO_RESOLUTIONS, videoModelOf } from '../core/constants.js'
 
-// 参考图分组：角色 / 场景 / 道具 / 本地图，每张都会带着自己的名称传给视频模型
+// 参考图分组：角色 / 场景 / 道具，每张都会带着自己的名称传给视频模型
+// 已指派的本地图会归入对应角色/场景/道具分组，不再单独成组
 const REF_GROUPS = [
   { kind: '人物', title: '角色设定图' },
   { kind: '场景', title: '场景图' },
   { kind: '道具', title: '道具图' },
-  { kind: '本地图', title: '本地上传图' },
 ]
 
 const DEGRADED_TEXT = {
@@ -118,15 +118,20 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                   return [
                     <ListSubheader key={`h-${kind}`} sx={{ fontSize: 11, lineHeight: '26px', color: '#94a3b8' }}>{title}</ListSubheader>,
                     ...group.map((r) => (
-                      <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12, gap: 0.5 }}>
-                        <ListItemIcon sx={{ minWidth: 36 }}>
-                          <Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考'}
-                            sx={{ width: 32, height: 24, objectFit: 'cover', borderRadius: 0.5, border: '1px solid #e2e8f0' }}
-                            onError={(e) => { e.target.style.display = 'none' }} />
-                        </ListItemIcon>
+                      <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12, gap: 0.5, position: 'relative' }}>
                         <Checkbox size="small" checked={chosen.includes(r.path)} sx={{ p: 0.25, mr: 0.5 }} />
                         <ListItemText primary={r.name || r.id} secondary={r.role}
                           primaryTypographyProps={{ fontSize: 12 }} secondaryTypographyProps={{ fontSize: 10.5 }} />
+                        <Tooltip
+                          title={<Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考'} sx={{ width: 160, height: 120, objectFit: 'cover', borderRadius: 1, display: 'block' }} />}
+                          placement="right"
+                          arrow
+                          componentsProps={{ tooltip: { sx: { p: 0.5, bgcolor: '#fff', border: '1px solid #e2e8f0' } } }}
+                        >
+                          <Box sx={{ ml: 'auto', width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'help', opacity: 0.5, '&:hover': { opacity: 1 } }}>
+                            <span style={{ fontSize: 14 }}>👁</span>
+                          </Box>
+                        </Tooltip>
                       </MenuItem>
                     )),
                   ]

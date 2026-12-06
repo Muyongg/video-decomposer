@@ -1619,8 +1619,22 @@ function buildStoryboardSystem(result, segs, style, rule = 'basic') {
   const props = (Array.isArray(result.props) ? result.props : [])
     .map((p) => `${p.name || ''}：${p.description || ''}`)
     .join('；') || '（无）'
+  // 从 dialogue_full 建「台词原文 → 说话人」映射，用于给分镜台词补上角色名
+  const speakerMap = {}
+  if (result.dialogue_full) {
+    for (const raw of String(result.dialogue_full).split('\n')) {
+      // 支持 "mm:ss 角色名：台词" 和 "角色名：台词" 两种格式
+      const m = String(raw).match(/^(?:\d{1,2}:\d{2}\s+)?([^：:]+)[：:]\s*(.+)$/)
+      if (m) speakerMap[m[2].trim()] = m[1].trim()
+    }
+  }
   const rows = segs
-    .map((s) => `${s.seg_no}. 时间 ${s.time_range || '未给'}｜景别画面：${s.shot || '未给'}｜剧情：${s.plot || '未给'}｜台词：${s.dialogue || '无'}`)
+    .map((s) => {
+      const line = String(s.dialogue || '').trim()
+      const spk = line ? (speakerMap[line] || '') : ''
+      const tagged = spk ? `${spk}：${line}` : (line || '无')
+      return `${s.seg_no}. 时间 ${s.time_range || '未给'}｜景别画面：${s.shot || '未给'}｜剧情：${s.plot || '未给'}｜台词：${tagged}`
+    })
     .join('\n')
   const brief = `你是短剧分镜师，任务是把分镜表改写成「AI 视频生成提示词」。
 
@@ -1675,7 +1689,7 @@ ${style}
 1. 为每一镜写一条中文提示词，只描述画面里发生什么，不写镜头分析、不写解释。
 2. 每条包含：主体（谁，外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
 3. 每条 60～120 字，不要出现「第X镜」「分镜」「提示词」这类词，不要用分号罗列，写成连贯描述。
-4. 若该镜有台词，在提示词结尾写「，人物开口说话：台词内容」，台词不加引号，不要加语气描述。
+4. 若该镜有台词，在提示词结尾写「，[角色名] 开口说话：台词内容」，角色名从台词全集里的角色名取，台词不加引号，不要加语气描述。
 5. 时长按台词量与动作量给 4～30 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～15 秒。
 6. 同一角色在不同镜头中的外貌、发型、服装描述必须逐字一致，不能换说法。
 
