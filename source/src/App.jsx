@@ -923,7 +923,8 @@ export default function App() {
     while ((tag = tagRe.exec(String(text || ''))) !== null) found.add(tag[1].trim())
     const matched = pool.filter((r) => found.has(String(r.name || r.id || '').trim()))
     // @ 外链图片：直接在提示词里 @https://... 就把这个 URL 当作参考图
-    const urlRe = /@(https?:\/\/[^\s@\[\]]+)/g
+    // 只吃到 ASCII URL 字符，遇到中文/全角标点立刻停下，避免吞掉后面的提示词
+    const urlRe = /@(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/g
     let um
     while ((um = urlRe.exec(String(text || ''))) !== null) {
       matched.push({ url: um[1], name: um[1], role: '参考', kind: '外链', path: um[1] })

@@ -1888,6 +1888,19 @@ function localImageDataUri(dir, rel) {
   return `data:image/${mime};base64,${fs.readFileSync(abs).toString('base64')}`
 }
 
+// 本服务自己的素材图地址（/api/asset_image?name=<会话内相对路径>）→ 相对路径
+// @ 引用上传素材时，提示词里给用户看到的是公网 URL，但服务端优先本地读文件，
+// 这样即使方舟拉不到这个域名也能把图带上，不会静默丢图
+function assetUrlToRel(u) {
+  try {
+    const parsed = new URL(u)
+    if (!/\/api\/asset_image\/?$/.test(parsed.pathname)) return ''
+    return String(parsed.searchParams.get('name') || '')
+  } catch {
+    return ''
+  }
+}
+
 // 参考图对照表：让模型知道「第几张图是谁」，这是多主体参考能对齐的关键
 function refLegend(refs) {
   return refs.map((r, i) => `参考图${i + 1}＝${r.role || '参考'}「${r.name || '未命名'}」`).join('；')
@@ -2028,8 +2041,24 @@ app.post('/api/clip/start', wrap(async (req, res) => {
   for (const it of rawRefs.slice(0, REF_MAX)) {
     const rel = String(it?.path || '').trim()
     const directUrl = String(it?.url || '').trim()
-    // 优先直连外链：用户 @ 一个图片 URL，直接把 URL 交给方舟，不落地、不转 base64
+    // 外链图片：默认直接把 URL 交给方舟，不落地、不转 base64
     if (/^https?:\/\//i.test(directUrl)) {
+      // 如果这个 URL 是本服务的素材图地址，先尝试本地读取，读到了就优先用 base64，
+      // 避免方舟侧拉不到域名导致图片被静默丢弃
+      const localRel = assetUrlToRel(directUrl)
+      const localUri = localRel ? localImageDataUri(dir, localRel) : ''
+      if (localUri) {
+        if (bytes + localUri.length > REF_BYTES_MAX) { skipped += 1; continue }
+        bytes += localUri.length
+        refs.push({
+          uri: localUri,
+          role: String(it?.role || it?.kind || '参考').slice(0, 8),
+          name: String(it?.name || '').slice(0, 40),
+          path: rel || localRel,
+          url: directUrl,
+        })
+        continue
+      }
       if (bytes + directUrl.length > REF_BYTES_MAX) { skipped += 1; continue }
       bytes += directUrl.length
       refs.push({

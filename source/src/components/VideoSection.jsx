@@ -65,9 +65,12 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const handlePromptChange = (e) => {
     const val = e.target.value
     const pos = e.target.selectionStart
+    const prev = promptValueRef.current
     promptValueRef.current = val
-    // 只在新输入的 @ 触发；如果光标前已经是 @name，不重复开选择器
-    if (pos > 0 && val[pos - 1] === '@' && (pos === 1 || /\s/.test(val[pos - 2]))) {
+    // 只要这次是「新键入了一个 @」就弹出选择器，不再要求 @ 前面是空格——
+    // 中文提示词里 @ 常紧贴汉字（如「旁侧@角色」），旧逻辑会导致面板永远不弹
+    const typedAt = val.length > prev.length && pos > 0 && val[pos - 1] === '@'
+    if (typedAt) {
       atPosRef.current = pos - 1
       setRefMenuAnchor(e.currentTarget)
       setRefMenuOpen(true)
@@ -77,51 +80,49 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     onPromptChange(seg, val)
   }
 
-  const insertRefTag = (r) => {
-    const tag = `@${r.name || r.id}`
+  // 素材图转成公网可访问的绝对 URL（方舟要能直接拉取）
+  const toAssetUrl = (r) => {
+    const raw = String(r?.url || r?.path || '')
+    if (/^https?:\/\//i.test(raw)) return raw
+    try { return new URL(assetImageUrl(raw), window.location.origin).href } catch { return assetImageUrl(raw) }
+  }
+
+  // 把一段文本插入到当前光标位置（@ 触发时吞掉那个 @）
+  const insertAtCursor = (text) => {
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
     const current = field?.value ?? promptValueRef.current
     const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
     const hasTrigger = current[pos] === '@'
     const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
-    const next = current.slice(0, pos) + tag + separator + current.slice(pos + (hasTrigger ? 1 : 0))
+    const next = current.slice(0, pos) + text + separator + current.slice(pos + (hasTrigger ? 1 : 0))
     promptValueRef.current = next
-    onPickRefPath?.(seg, r.path)
-    onPickRefs(seg, Array.from(new Set([...chosen, r.path])))
     onPromptChange(seg, next)
     closeRefMenu()
     requestAnimationFrame(() => {
       const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
       if (f) {
-        f.selectionStart = f.selectionEnd = pos + tag.length
+        f.selectionStart = f.selectionEnd = pos + text.length
         f.focus()
       }
     })
   }
 
-  // 插入外链图片：@https://... 直接落在光标处，并挂入本镜参考图
+  // 选素材：@ 出去的是一张图片的 URL，直接当参考图提交
+  const insertRefTag = (r) => {
+    const url = toAssetUrl(r)
+    onPickRefPath?.(seg, r.path)
+    onPickRefs(seg, Array.from(new Set([...chosen, url])))
+    insertAtCursor('@' + url)
+  }
+
+  // 手贴外链图片：@https://...
   const [urlInput, setUrlInput] = useState('')
   const insertUrlRef = () => {
     const url = String(urlInput || '').trim()
     if (!/^https?:\/\//i.test(url)) return
-    const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
-    const current = field?.value ?? promptValueRef.current
-    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
-    const hasTrigger = current[pos] === '@'
-    const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
-    const next = current.slice(0, pos) + '@' + url + separator + current.slice(pos + (hasTrigger ? 1 : 0))
-    promptValueRef.current = next
     onPickRefs(seg, Array.from(new Set([...chosen, url])))
-    onPromptChange(seg, next)
     setUrlInput('')
-    closeRefMenu()
-    requestAnimationFrame(() => {
-      const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
-      if (f) {
-        f.selectionStart = f.selectionEnd = pos + 1 + url.length
-        f.focus()
-      }
-    })
+    insertAtCursor('@' + url)
   }
 
   // 从提示词中解析 @名称 引用（含 @https://... 外链图片）
@@ -138,7 +139,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     }
     const out = Array.from(names).map((n) => byName.get(n)).filter(Boolean)
     // 外链图片引用：@https://... 直接当作一张参考图
-    const urlRe = /@(https?:\/\/[^\s@\[\]]+)/g
+    const urlRe = /@(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/g
     let um
     while ((um = urlRe.exec(promptValue)) !== null) {
       out.push({ path: um[1], url: um[1], name: um[1], role: '参考' })
@@ -309,15 +310,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
           <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
-            可直接改提示词，输入 @ 选择素材并自动挂入本镜
+            可直接改提示词，输入 @ 引入素材图片（@ 出来是图片链接，会作为本镜参考图提交）
           </Typography>
-          <Button size="small" variant="outlined" onClick={(e) => {
-            setRefMenuAnchor(e.currentTarget)
-            atPosRef.current = -1
-            setRefMenuOpen(true)
-          }} disabled={!refs.length} sx={{ minWidth: 0, fontSize: 11.5, py: 0.25 }}>
-            @ 引入
-          </Button>
         </Box>
         <TextField
           multiline minRows={2} maxRows={10} fullWidth size="small"
