@@ -8,6 +8,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import HistoryIcon from '@mui/icons-material/History'
+import EditIcon from '@mui/icons-material/Edit'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
@@ -26,7 +27,7 @@ import {
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   replaceCharacterImage, updateCharacter, deleteProp,
-  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject, renameProject,
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
@@ -355,6 +356,8 @@ export default function App() {
   const [confirmNewProject, setConfirmNewProject] = useState(false)
   const [showProjects, setShowProjects] = useState(false)
   const [projects, setProjects] = useState([])
+  const [editingSid, setEditingSid] = useState('')
+  const [editName, setEditName] = useState('')
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
   const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
@@ -376,6 +379,14 @@ export default function App() {
     if (!sid) return
     try { localStorage.setItem('vd_sid', sid) } catch { /* ignore */ }
     window.location.reload()
+  }
+
+  // 重命名历史项目
+  const saveRename = () => {
+    if (editingSid) {
+      setProjects(renameProject(editingSid, editName.trim()))
+      setEditingSid('')
+    }
   }
 
   // 挂载时把当前项目记进历史（保留最近使用时间），并加载历史列表
@@ -1818,23 +1829,42 @@ export default function App() {
             <Box sx={{ display: 'flex', flexDirection: 'column' }}>
               {projects.map((p) => {
                 const cur = p.sid === localStorage.getItem('vd_sid')
+                const editing = editingSid === p.sid
                 return (
                   <Box key={p.sid}
-                    onClick={() => { setShowProjects(false); switchToProject(p.sid) }}
+                    onClick={editing ? undefined : () => { setShowProjects(false); switchToProject(p.sid) }}
                     sx={{
-                      display: 'flex', alignItems: 'center', gap: 1.25, px: 2, py: 1.25, cursor: 'pointer',
+                      display: 'flex', alignItems: 'center', gap: 1.25, px: 2, py: 1.25,
+                      cursor: editing ? 'default' : 'pointer',
                       borderBottom: '1px solid #f1f5f9', bgcolor: cur ? '#eff6ff' : 'transparent',
                       '&:hover': { bgcolor: '#f8fafc' },
                     }}>
                     <HistoryIcon sx={{ fontSize: 18, color: cur ? '#2563eb' : '#94a3b8' }} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: cur ? 600 : 400, color: cur ? '#1d4ed8' : '#334155' }}>
-                        {p.name || '未命名项目'}
-                      </Typography>
+                      {editing ? (
+                        <TextField autoFocus size="small" fullWidth value={editName}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setEditName(e.target.value)}
+                          onBlur={saveRename}
+                          onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') setEditingSid('') }}
+                          inputProps={{ style: { fontSize: 13, padding: '4px 8px' } }} />
+                      ) : (
+                        <Typography sx={{ fontSize: 13, fontWeight: cur ? 600 : 400, color: cur ? '#1d4ed8' : '#334155' }}>
+                          {p.name || '未命名项目'}
+                        </Typography>
+                      )}
                       <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
                         {fmtTime(p.at)} · {String(p.sid || '').slice(0, 8)}
                       </Typography>
                     </Box>
+                    {!editing && (
+                      <Tooltip title="重命名">
+                        <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#2563eb' } }}
+                          onClick={(e) => { e.stopPropagation(); setEditingSid(p.sid); setEditName(p.name || '') }}>
+                          <EditIcon sx={{ fontSize: 15 }} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                     {cur && <Chip size="small" label="当前" color="primary" variant="outlined" sx={{ height: 20, fontSize: 11 }} />}
                   </Box>
                 )

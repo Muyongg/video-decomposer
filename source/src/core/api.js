@@ -49,6 +49,14 @@ export function recordProject(name = '') {
   return list
 }
 
+export function renameProject(sid, name) {
+  const list = listProjects()
+  const i = list.findIndex((p) => p.sid === sid)
+  if (i >= 0) list[i].name = name || `项目 ${i + 1}`
+  try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(list)) } catch { /* ignore */ }
+  return list
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 
 export async function api(path, options = {}) {
