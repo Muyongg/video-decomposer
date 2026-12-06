@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
-  ListSubheader, Checkbox, ListItemText, TextField,
+  ListSubheader, Checkbox, ListItemText, TextField, ListItemIcon, Avatar,
 } from '@mui/material'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import MovieIcon from '@mui/icons-material/Movie'
@@ -119,6 +119,11 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                     <ListSubheader key={`h-${kind}`} sx={{ fontSize: 11, lineHeight: '26px', color: '#94a3b8' }}>{title}</ListSubheader>,
                     ...group.map((r) => (
                       <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12, gap: 0.5 }}>
+                        <ListItemIcon sx={{ minWidth: 36 }}>
+                          <Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考'}
+                            sx={{ width: 32, height: 24, objectFit: 'cover', borderRadius: 0.5, border: '1px solid #e2e8f0' }}
+                            onError={(e) => { e.target.style.display = 'none' }} />
+                        </ListItemIcon>
                         <Checkbox size="small" checked={chosen.includes(r.path)} sx={{ p: 0.25, mr: 0.5 }} />
                         <ListItemText primary={r.name || r.id} secondary={r.role}
                           primaryTypographyProps={{ fontSize: 12 }} secondaryTypographyProps={{ fontSize: 10.5 }} />
