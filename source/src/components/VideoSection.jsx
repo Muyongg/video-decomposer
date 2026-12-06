@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState, useRef } from 'react'
 import {
   Box, Typography, Button, Chip, Tooltip, Select, MenuItem, Switch, FormControlLabel, LinearProgress, Alert,
-  ListSubheader, Checkbox, ListItemText, TextField, ListItemIcon, Avatar,
+  ListSubheader, Checkbox, ListItemText, TextField, ListItemIcon, Avatar, Popover,
 } from '@mui/material'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import MovieIcon from '@mui/icons-material/Movie'
@@ -47,6 +47,43 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const mine = busy && Number(busy) === seg
   const chosen = Array.isArray(picked) ? picked : []
   const byPath = new Map(refs.map((r) => [r.path, r]))
+
+  // @ 图片选择器
+  const [refMenuOpen, setRefMenuOpen] = useState(false)
+  const [refMenuAnchor, setRefMenuAnchor] = useState(null)
+  const promptFieldRef = useRef(null)
+
+  const openRefMenu = (e) => {
+    setRefMenuAnchor(e.currentTarget)
+    setRefMenuOpen(true)
+  }
+  const closeRefMenu = () => {
+    setRefMenuOpen(false)
+    setRefMenuAnchor(null)
+  }
+
+  const insertRefTag = (r) => {
+    const kindMap = { 人物: '角色', 场景: '场景', 道具: '道具', 本地图: '本地' }
+    const tag = `[ref:${kindMap[r.kind] || r.role || '参考'}:${r.name || r.id}]`
+    // 在光标位置插入标签
+    const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
+    if (field && document.activeElement === field) {
+      const start = field.selectionStart
+      const end = field.selectionEnd
+      const val = promptValue
+      const next = val.slice(0, start) + tag + val.slice(end)
+      onPromptChange(seg, next)
+      // 把光标移到标签后面
+      requestAnimationFrame(() => {
+        field.selectionStart = field.selectionEnd = start + tag.length
+        field.focus()
+      })
+    } else {
+      // 没聚焦时追加到末尾
+      onPromptChange(seg, promptValue + (promptValue && !promptValue.endsWith(' ') ? ' ' : '') + tag)
+    }
+    closeRefMenu()
+  }
 
   return (
     <Box className="fade-up" sx={{
@@ -198,17 +235,54 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           {override != null && override !== item.prompt && (
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
-          <Typography sx={{ fontSize: 10.5, color: '#94a3b8' }}>
+          <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
             可直接改这一镜的生成提示词，不影响第 4 步
           </Typography>
+          <Button size="small" onClick={openRefMenu} disabled={running || mine || !refs.length}
+            sx={{ minWidth: 0, fontSize: 14, py: 0.25, lineHeight: 1 }}>
+            @
+          </Button>
         </Box>
         <TextField
           multiline minRows={2} maxRows={10} fullWidth size="small"
+          inputRef={promptFieldRef}
           value={promptValue}
           onChange={(e) => onPromptChange(seg, e.target.value)}
           placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
           sx={{ '& textarea': { fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' } }}
         />
+        {/* @ 图片选择器 */}
+        <Popover
+          open={refMenuOpen}
+          anchorEl={refMenuAnchor}
+          onClose={closeRefMenu}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          PaperProps={{ sx: { maxHeight: 360, width: 280, mt: 0.5 } }}
+        >
+          <Box sx={{ p: 1, maxHeight: 340, overflow: 'auto' }}>
+            {REF_GROUPS.map(({ kind, title }) => {
+              const group = refs.filter((r) => (r.kind || '场景') === kind)
+              if (!group.length) return null
+              return (
+                <Box key={kind} sx={{ mb: 1 }}>
+                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8', px: 0.5, mb: 0.3 }}>{title}</Typography>
+                  {group.map((r) => (
+                    <MenuItem key={r.path} onClick={() => insertRefTag(r)} sx={{ fontSize: 12, py: 0.5, gap: 0.75 }}>
+                      <Box sx={{ width: 24, height: 24, borderRadius: 0.5, bgcolor: '#e2e8f0', overflow: 'hidden', flex: 'none' }}>
+                        <Box component="img" src={assetImageUrl(r.path)} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      </Box>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography sx={{ fontSize: 12, lineHeight: 1.3 }}>{r.name || r.id}</Typography>
+                        <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{r.role || '参考'}</Typography>
+                      </Box>
+                    </MenuItem>
+                  ))}
+                </Box>
+              )
+            })}
+          </Box>
+        </Popover>
 
         {failed && job?.error && (
           <Typography sx={{ fontSize: 11.5, color: '#b91c1c', bgcolor: '#fef2f2', borderRadius: 1, px: 1, py: 0.5 }}>
