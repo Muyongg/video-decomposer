@@ -88,21 +88,23 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     try { return new URL(assetImageUrl(raw), window.location.origin).href } catch { return assetImageUrl(raw) }
   }
 
-  // 把一段文本插入到当前光标位置（@ 触发时吞掉那个 @）
+  // 把一段文本插入到当前光标位置（@ 触发时吞掉那个 @；前面紧贴文字时自动补一个空格）
   const insertAtCursor = (text) => {
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
     const current = field?.value ?? promptValueRef.current
     const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? current.length)
     const hasTrigger = current[pos] === '@'
     const separator = hasTrigger && current[pos + 1] && !/\s/.test(current[pos + 1]) ? ' ' : ''
-    const next = current.slice(0, pos) + text + separator + current.slice(pos + (hasTrigger ? 1 : 0))
+    // @ 前面紧贴文字（中文很常见）时补一个空格，让引用与正文分开
+    const lead = pos > 0 && current[pos - 1] && !/\s/.test(current[pos - 1]) ? ' ' : ''
+    const next = current.slice(0, pos) + lead + text + separator + current.slice(pos + (hasTrigger ? 1 : 0))
     promptValueRef.current = next
     onPromptChange(seg, next)
     closeRefMenu()
     requestAnimationFrame(() => {
       const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
       if (f) {
-        f.selectionStart = f.selectionEnd = pos + text.length
+        f.selectionStart = f.selectionEnd = pos + lead.length + text.length
         f.focus()
       }
     })
