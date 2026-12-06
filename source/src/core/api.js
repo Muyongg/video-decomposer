@@ -57,6 +57,12 @@ export function renameProject(sid, name) {
   return list
 }
 
+export function deleteProject(sid) {
+  const list = listProjects().filter((p) => p.sid !== sid)
+  try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(list)) } catch { /* ignore */ }
+  return list
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 
 export async function api(path, options = {}) {

@@ -9,6 +9,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import HistoryIcon from '@mui/icons-material/History'
 import EditIcon from '@mui/icons-material/Edit'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
@@ -27,7 +28,7 @@ import {
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   replaceCharacterImage, updateCharacter, deleteProp, getAssetLibrary, deleteAsset,
-  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject, renameProject,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject, renameProject, deleteProject,
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
@@ -360,6 +361,7 @@ export default function App() {
   const [projects, setProjects] = useState([])
   const [editingSid, setEditingSid] = useState('')
   const [editName, setEditName] = useState('')
+  const [delProject, setDelProject] = useState(null) // 待删除的历史项目 { sid, name }
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
   const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
@@ -388,6 +390,19 @@ export default function App() {
     if (editingSid) {
       setProjects(renameProject(editingSid, editName.trim()))
       setEditingSid('')
+    }
+  }
+
+  // 删除历史项目：从本机列表移除；删的是当前项目则清掉会话并回到空白工作台
+  const handleDeleteProject = (sid) => {
+    const isCur = sid === localStorage.getItem('vd_sid')
+    setProjects(deleteProject(sid))
+    setDelProject(null)
+    if (isCur) {
+      try { localStorage.removeItem('vd_sid') } catch { /* ignore */ }
+      window.location.reload()
+    } else {
+      notify('已删除该项目')
     }
   }
 
@@ -1020,7 +1035,7 @@ export default function App() {
 
   // 进入分镜 / 视频步骤时按需加载已保存的提示词
   useEffect(() => {
-    if (active >= 5 && !sbItems.length) loadSb()
+    if (active >= 3 && !sbItems.length) loadSb()
   }, [active, sbItems.length, loadSb])
 
   // ---------- 本地图库 & 参考图指派（第 3 步「参考图」） ----------
@@ -1918,12 +1933,20 @@ export default function App() {
                       </Typography>
                     </Box>
                     {!editing && (
-                      <Tooltip title="重命名">
-                        <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#2563eb' } }}
-                          onClick={(e) => { e.stopPropagation(); setEditingSid(p.sid); setEditName(p.name || '') }}>
-                          <EditIcon sx={{ fontSize: 15 }} />
-                        </IconButton>
-                      </Tooltip>
+                      <>
+                        <Tooltip title="重命名">
+                          <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#2563eb' } }}
+                            onClick={(e) => { e.stopPropagation(); setEditingSid(p.sid); setEditName(p.name || '') }}>
+                            <EditIcon sx={{ fontSize: 15 }} />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="删除项目">
+                          <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#b91c1c' } }}
+                            onClick={(e) => { e.stopPropagation(); setDelProject({ sid: p.sid, name: p.name || '未命名项目' }) }}>
+                            <DeleteOutlineIcon sx={{ fontSize: 15 }} />
+                          </IconButton>
+                        </Tooltip>
+                      </>
                     )}
                     {cur && <Chip size="small" label="当前" color="primary" variant="outlined" sx={{ height: 20, fontSize: 11 }} />}
                   </Box>
@@ -1934,6 +1957,28 @@ export default function App() {
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
           <Button onClick={() => setShowProjects(false)}>关闭</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 删除历史项目确认 */}
+      <Dialog open={!!delProject} onClose={() => setDelProject(null)} maxWidth="xs" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这个项目？</Typography>
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+            项目「<b>{delProject?.name}</b>」会从本机历史列表里移除。
+            {delProject?.sid === localStorage.getItem('vd_sid')
+              ? '这是当前项目，删除后会回到全新的空白工作台。'
+              : '服务器上的数据不会被删除，只是不再出现在列表里。'}
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setDelProject(null)} color="inherit">取消</Button>
+          <Button variant="contained" color="error" onClick={() => handleDeleteProject(delProject?.sid)} sx={{ minWidth: 88 }}>
+            删除
+          </Button>
         </DialogActions>
       </Dialog>
       <Snackbar open={!!toast.text} autoHideDuration={2600} onClose={() => setToast({ text: '', severity: 'success' })}
