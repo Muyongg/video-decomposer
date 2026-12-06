@@ -1050,7 +1050,12 @@ export default function App() {
     if (result) return
     getLatest().then((d) => {
       const r = d?.result
-      if (r && (r.characters?.length || r.scenes?.length || r.props?.length)) setResult(r)
+      if (r && (r.characters?.length || r.scenes?.length || r.props?.length)) {
+        setResult(r)
+        setResultText(r.text_report || '')
+        setResultFile(r.text_file || '')
+        setResultMeta(`${r.shots || r.frames || 0} 个镜头 · ${r.text_file || '无文字剧本'}${r.skill ? ` · ${r.skill.name} v${r.skill.version}` : ''}`)
+      }
     }).catch(() => { /* 静默 */ })
   }, [])
 
