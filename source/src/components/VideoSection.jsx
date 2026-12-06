@@ -48,41 +48,50 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const chosen = Array.isArray(picked) ? picked : []
   const byPath = new Map(refs.map((r) => [r.path, r]))
 
-  // @ 图片选择器
+  // @ 图片选择器：输入 @ 时自动触发
   const [refMenuOpen, setRefMenuOpen] = useState(false)
   const [refMenuAnchor, setRefMenuAnchor] = useState(null)
   const promptFieldRef = useRef(null)
+  const atPosRef = useRef(-1) // 记录 @ 符号的位置
 
-  const openRefMenu = (e) => {
-    setRefMenuAnchor(e.currentTarget)
-    setRefMenuOpen(true)
-  }
   const closeRefMenu = () => {
     setRefMenuOpen(false)
     setRefMenuAnchor(null)
+    atPosRef.current = -1
+  }
+
+  const handlePromptChange = (e) => {
+    const val = e.target.value
+    const pos = e.target.selectionStart
+    // 检测刚输入的字符是否是 @
+    if (pos > 0 && val[pos - 1] === '@') {
+      atPosRef.current = pos - 1
+      // 在光标附近弹出选择器
+      setRefMenuAnchor(e.currentTarget)
+      setRefMenuOpen(true)
+    } else if (atPosRef.current >= 0 && !val.includes('@')) {
+      // @ 被删掉了，关闭选择器
+      closeRefMenu()
+    }
+    onPromptChange(seg, val)
   }
 
   const insertRefTag = (r) => {
     const kindMap = { 人物: '角色', 场景: '场景', 道具: '道具', 本地图: '本地' }
     const tag = `[ref:${kindMap[r.kind] || r.role || '参考'}:${r.name || r.id}]`
-    // 在光标位置插入标签
     const field = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
-    if (field && document.activeElement === field) {
-      const start = field.selectionStart
-      const end = field.selectionEnd
-      const val = promptValue
-      const next = val.slice(0, start) + tag + val.slice(end)
-      onPromptChange(seg, next)
-      // 把光标移到标签后面
-      requestAnimationFrame(() => {
-        field.selectionStart = field.selectionEnd = start + tag.length
-        field.focus()
-      })
-    } else {
-      // 没聚焦时追加到末尾
-      onPromptChange(seg, promptValue + (promptValue && !promptValue.endsWith(' ') ? ' ' : '') + tag)
-    }
+    const pos = atPosRef.current >= 0 ? atPosRef.current : (field?.selectionStart ?? promptValue.length)
+    const next = promptValue.slice(0, pos) + tag + promptValue.slice(pos + 1) // 替换掉 @
+    onPromptChange(seg, next)
     closeRefMenu()
+    // 把光标移到标签后面
+    requestAnimationFrame(() => {
+      const f = promptFieldRef.current?.querySelector('textarea') || promptFieldRef.current?.querySelector('input')
+      if (f) {
+        f.selectionStart = f.selectionEnd = pos + tag.length
+        f.focus()
+      }
+    })
   }
 
   return (
@@ -236,18 +245,14 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
           <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
-            可直接改这一镜的生成提示词，不影响第 4 步
+            可直接改这一镜的生成提示词，输入 @ 引用图片
           </Typography>
-          <Button size="small" onClick={openRefMenu} disabled={running || mine || !refs.length}
-            sx={{ minWidth: 0, fontSize: 14, py: 0.25, lineHeight: 1 }}>
-            @
-          </Button>
         </Box>
         <TextField
           multiline minRows={2} maxRows={10} fullWidth size="small"
           inputRef={promptFieldRef}
           value={promptValue}
-          onChange={(e) => onPromptChange(seg, e.target.value)}
+          onChange={handlePromptChange}
           placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
           sx={{ '& textarea': { fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' } }}
         />
