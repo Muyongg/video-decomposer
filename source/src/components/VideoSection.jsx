@@ -187,14 +187,14 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
           <Typography sx={{ fontSize: 10.5, color: '#94a3b8' }}>
-            可直接改这一镜的生成提示词，不影响第 6 步
+            可直接改这一镜的生成提示词，不影响第 4 步
           </Typography>
         </Box>
         <TextField
           multiline minRows={2} maxRows={10} fullWidth size="small"
           value={promptValue}
           onChange={(e) => onPromptChange(seg, e.target.value)}
-          placeholder={noPrompt ? '这一镜还没有提示词，去第 6 步补上' : ''}
+          placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
           sx={{ '& textarea': { fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' } }}
         />
 
@@ -251,7 +251,7 @@ export default function VideoSection({
       {!withPrompt.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
           <MovieIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
-          <Typography className="hint-text">还没有可用的提示词，先在第 6 步生成分镜提示词</Typography>
+          <Typography className="hint-text">还没有可用的提示词，先在第 4 步生成分镜提示词</Typography>
         </Box>
       ) : (
         <>

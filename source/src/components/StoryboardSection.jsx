@@ -199,7 +199,7 @@ export default function StoryboardSection({
       <Msg text={msg} kind={kind} />
       {list.length > 0 && done === list.length && !busy && (
         <Alert severity="info" sx={{ mt: 1.5, py: 0.25, fontSize: 12.5 }}>
-          提示词齐了，去第 7 步「视频生成」按镜头出片。一次全生成会按镜头数计费，建议先用 480p 试一条看效果。
+          提示词齐了，去第 5 步「视频生成」按镜头出片。一次全生成会按镜头数计费，建议先用 480p 试一条看效果。
         </Alert>
       )}
     </Box>

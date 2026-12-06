@@ -34,7 +34,7 @@ import {
   VIDEO_RATIOS, VIDEO_RESOLUTIONS, VIDEO_MODELS, videoModelOf, aspectOf,
 } from './core/constants.js'
 
-const STEPS = ['上传并拆解', '拆解结果', '人物设定图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
+const STEPS = ['上传并拆解', '拆解结果', '参考图', '分镜提示词', '视频生成']
 
 const fmtTime = (ts) => {
   const d = new Date(Number(ts))
@@ -276,6 +276,7 @@ function useCountUp(target, dur = 620) {
 export default function App() {
   const [active, setActive] = useState(0)
   const [done, setDone] = useState({})
+  const [refTab, setRefTab] = useState('char') // 参考图子标签：char 人物 / scene 场景 / prop 道具
   const [videos, setVideos] = useState([])
   const [selected, setSelected] = useState('')
   const [cfg, setCfg] = useState(() => {
@@ -333,7 +334,7 @@ export default function App() {
   const [frames, setFrames] = useState([])
   const [sceneFrames, setSceneFrames] = useState({})
 
-  // 第 6 步：分镜提示词
+  // 第 4 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
   const [sbStyle, setSbStyle] = useState('写实电影感，浅景深，自然光')
   const [sbRule, setSbRule] = useState('basic')
@@ -343,13 +344,13 @@ export default function App() {
   // 这批提示词的来源：读盘记录的时间与方式，或演示数据
   const [sbMeta, setSbMeta] = useState({ savedAt: 0, source: '', demo: false })
 
-  // 第 7 步：视频生成
+  // 第 5 步：视频生成
   const [clipJobs, setClipJobs] = useState({})
   const [clipBusy, setClipBusy] = useState('')
   const [clipPending, setClipPending] = useState(0)
   const [refImages, setRefImages] = useState([])
   const [shotRefs, setShotRefs] = useState({})
-  const [videoPrompts, setVideoPrompts] = useState({}) // 第 7 步逐镜覆盖的提示词（改了就按改的生成，不改沿用第 6 步）
+  const [videoPrompts, setVideoPrompts] = useState({}) // 第 5 步逐镜覆盖的提示词（改了就按改的生成，不改沿用第 4 步）
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
@@ -770,7 +771,7 @@ export default function App() {
     const imgs = {}
     Object.entries(data[kind] || {}).forEach(([id, p]) => { imgs[id] = resolveImg(p) })
     setState({ msg: `${label}参考图完成：${Object.keys(imgs).length} 张（${ratio}，提示词已自动生成）`, kind: 'ok', prompts: null, images: imgs, ratio })
-    markDone(kind === 'scenes' ? 3 : 4)
+    markDone(2)
     return Object.keys(imgs).length
   }
 
@@ -790,14 +791,14 @@ export default function App() {
   const handleScenes = makeAssetHandler('scenes')
   const handleProps = makeAssetHandler('props')
 
-  // ---------- 第 6 步：分镜提示词 ----------
+  // ---------- 第 4 步：分镜提示词 ----------
   const loadSb = useCallback(async () => {
     try {
       const d = await getStoryboardPrompts()
       if (Array.isArray(d.items) && d.items.length) {
         setSbItems(d.items)
         setSbMeta({ savedAt: Number(d.savedAt) || 0, source: String(d.source || ''), demo: false })
-        if (d.items.some((x) => String(x.prompt || '').trim())) markDone(5)
+        if (d.items.some((x) => String(x.prompt || '').trim())) markDone(3)
         return
       }
       setSbMeta({ savedAt: 0, source: '', demo: false })
@@ -824,7 +825,7 @@ export default function App() {
         : started
       setSbItems(d.items || [])
       setSbMeta({ savedAt: Number(d.savedAt) || Date.now(), source: String(d.source || 'ai'), demo: false })
-      markDone(5)
+      markDone(3)
       setSbState({ msg: segNo ? `第 ${segNo} 镜已重新生成` : `已生成 ${d.items.length} 条提示词，可逐条修改后保存`, kind: 'ok' })
       refreshUsage()
     } catch (e) {
@@ -852,7 +853,7 @@ export default function App() {
   const changeSbItem = (segNo, patch) => setSbItems((list) =>
     list.map((it) => (Number(it.seg_no) === Number(segNo) ? { ...it, ...patch } : it)))
 
-  // ---------- 第 7 步：视频生成 ----------
+  // ---------- 第 5 步：视频生成 ----------
   const pollOnce = useCallback(async () => {
     // 视频可能用独立平台的 Key，只要三套里有任意一个 Key 就继续轮询
     if (!cfg.apiKey.trim() && !cfg.imageApiKey.trim() && !cfg.videoApiKey.trim()) return
@@ -861,7 +862,7 @@ export default function App() {
       setClipJobs(d.jobs || {})
       setClipPending(d.pending || 0)
       const list = Object.values(d.jobs || {})
-      if (list.some((j) => j.status === 'succeeded')) markDone(6)
+      if (list.some((j) => j.status === 'succeeded')) markDone(4)
       // 全部跑完时，把「正在后台生成」这类过程提示换成结果，避免一直挂在那里
       if (!d.pending && list.length) {
         const okN = list.filter((j) => j.status === 'succeeded').length
@@ -894,7 +895,7 @@ export default function App() {
 
   const clipPayload = (it) => {
     const seg = String(it.seg_no)
-    // 第 7 步单独改过的提示词优先；没改过就沿用第 6 步生成的那条
+    // 第 5 步单独改过的提示词优先；没改过就沿用第 4 步生成的那条
     const prompt = (videoPrompts[seg] || '').trim() || String(it.prompt || '')
     return {
       ...apiPayload(),
@@ -954,7 +955,7 @@ export default function App() {
         msg: `第 ${segNo} 镜已提交（带 ${d.refUsed ?? 0} 张参考图${skip}）${deg}${fit}，等待出片…`,
         kind: 'ok',
       })
-      markDone(6)
+      markDone(4)
       await pollOnce()
     } catch (e) {
       setVideoState({ msg: `第 ${segNo} 镜提交失败：${e.message}`, kind: 'err' })
@@ -987,7 +988,7 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 400))
     }
     setClipBusy('')
-    markDone(6)
+    markDone(4)
     await pollOnce()
     setVideoState({
       msg: fail ? `已提交 ${ok} 条，${fail} 条失败（${lastErr}）` : `已提交 ${ok} 条，正在后台生成，完成后自动出现在下面`,
@@ -1076,7 +1077,7 @@ export default function App() {
       await refreshLocalRefs()
       await assignRef({ kind, id, path: d.image.path })
       await reloadAssets(kind)
-      markDone(kind === 'scenes' ? 3 : 4)
+      markDone(2)
       setRefImages([])
       notify(`已把 ${file.name} 放到 ${id}`)
     } catch (e) {
@@ -1107,8 +1108,8 @@ export default function App() {
     try {
       await assignRef({ kind, id, path })
       await reloadAssets(kind)
-      markDone(kind === 'scenes' ? 3 : 4)
-      setRefImages([]) // 让第 7 步重新拉一次，新指派的图立刻可选
+      markDone(2)
+      setRefImages([]) // 让第 5 步重新拉一次，新指派的图立刻可选
       notify(`已把这张本地图指派给 ${id}`)
     } catch (e) { notify(`指派失败：${e.message}`, 'error') }
   }
@@ -1144,7 +1145,7 @@ export default function App() {
     if (active === 4) reloadAssets('props')
   }, [active])
 
-  // 进入第 4 步（场景）时拉一次原片关键帧，供场景图当参考
+  // 进入「参考图」步骤的场景子标签时拉一次原片关键帧，供场景图当参考
   useEffect(() => {
     if (active !== 3) return
     getFrames().then((d) => setFrames(d.frames || [])).catch(() => {})
@@ -1172,7 +1173,7 @@ export default function App() {
     })
   }, [frames, result])
 
-  // 进入第 7 步时拉一次可用首帧参考图
+  // 进入第 5 步时拉一次可用首帧参考图
   useEffect(() => {
     if (active !== 6 || refImages.length) return
     getRefImages().then((d) => setRefImages(d.images || [])).catch(() => {})
@@ -1198,7 +1199,7 @@ export default function App() {
     })
   }, [active, refImages, sbItems])
 
-  // 第 7 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
+  // 第 5 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
   useEffect(() => {
     if (active !== 6) return undefined
     let alive = true
@@ -1249,24 +1250,24 @@ export default function App() {
       pushLog('③ 生成场景参考图…')
       const sn = await doAsset('scenes', assetRatio.scenes)
       pushLog(`✓ 场景参考图完成（${sn} 张）`)
-      setActive(3)
+      setActive(2); setRefTab('scene')
       await new Promise((r) => setTimeout(r, 300))
 
       pushLog('④ 生成道具参考图…')
       const pn = await doAsset('props', assetRatio.props)
       pushLog(`✓ 道具参考图完成（${pn} 张）`)
-      setActive(4)
+      setActive(2); setRefTab('prop')
       await new Promise((r) => setTimeout(r, 300))
 
       pushLog('⑤ 生成分镜提示词…')
-      setActive(5)
+      setActive(3)
       const sbStarted = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule })
       const sb = sbStarted.async ? await waitJob('sb:all', '生成分镜提示词') : sbStarted
       setSbItems(sb.items || [])
-      markDone(5)
+      markDone(3)
       pushLog(`✓ 分镜提示词完成（${(sb.items || []).length} 条）`)
 
-      pushLog('全部完成，去第 7 步可以按镜头出视频')
+      pushLog('全部完成，去第 5 步可以按镜头出视频')
       notify('全流程完成：拆解 + 参考图 + 分镜提示词')
     } catch (e) {
       pushLog(`✗ 失败：${e.message}`)
@@ -1325,45 +1326,56 @@ export default function App() {
           onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
           onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta}
           onSaveCharacter={handleSaveCharacter} />
-      case 2:
+      case 2: {
+        const refTabs = [
+          { key: 'char', label: `人物${characters.length ? `（${characters.length}）` : ''}` },
+          { key: 'scene', label: `场景${(result?.scenes || []).length ? `（${(result?.scenes || []).length}）` : ''}` },
+          { key: 'prop', label: `道具${(result?.props || []).length ? `（${(result?.props || []).length}）` : ''}` },
+        ]
         return (
-          <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
-            onGenOne={handleCharViews} onGenAll={handleGenAllChars}
-            busy={busy} busyId={charBusyId} state={charState} generated={charViews}
-            onReplace={replaceCharImage} />
+          <Box>
+            <Tabs value={refTab} onChange={(e, v) => setRefTab(v)} sx={{ mb: 2, borderBottom: '1px solid #e6ebf2' }}>
+              {refTabs.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
+            </Tabs>
+            {refTab === 'char' && (
+              <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
+                onGenOne={handleCharViews} onGenAll={handleGenAllChars}
+                busy={busy} busyId={charBusyId} state={charState} generated={charViews}
+                onReplace={replaceCharImage} />
+            )}
+            {refTab === 'scene' && (
+              <>
+                <LocalGallery images={localRefs} busy={galBusy}
+                  onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+                  hint="拖一张场景图到下面某个场景槽位上，就用它替代 AI 生成的图（原图保留）" />
+                <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
+                  items={result?.scenes} meta={assetMeta.scenes}
+                  frames={frames} frameOf={sceneFrames}
+                  onPickFrame={(id, path) => setSceneFrames((m) => ({ ...m, [id]: path }))}
+                  onDropRef={(id, path) => handleAssign('scenes', id, path)}
+                  onClearRef={(id) => handleClearAssign('scenes', id)}
+                  onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}
+                  ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
+              </>
+            )}
+            {refTab === 'prop' && (
+              <>
+                <LocalGallery images={localRefs} busy={galBusy}
+                  onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+                  hint="拖一张道具图到下面某个道具槽位上，就用它替代 AI 生成的图（原图保留）" />
+                <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
+                  items={result?.props} meta={assetMeta.props}
+                  onDropRef={(id, path) => handleAssign('props', id, path)}
+                  onClearRef={(id) => handleClearAssign('props', id)}
+                  onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
+                  onDelete={handleDeleteProp}
+                  ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+              </>
+            )}
+          </Box>
         )
+      }
       case 3:
-        return (
-          <>
-            <LocalGallery images={localRefs} busy={galBusy}
-              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-              hint="拖一张场景图到下面某个场景槽位上，就用它替代 AI 生成的图（原图保留）" />
-            <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
-              items={result?.scenes} meta={assetMeta.scenes}
-              frames={frames} frameOf={sceneFrames}
-              onPickFrame={(id, path) => setSceneFrames((m) => ({ ...m, [id]: path }))}
-              onDropRef={(id, path) => handleAssign('scenes', id, path)}
-              onClearRef={(id) => handleClearAssign('scenes', id)}
-              onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}
-              ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
-          </>
-        )
-      case 4:
-        return (
-          <>
-            <LocalGallery images={localRefs} busy={galBusy}
-              onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-              hint="拖一张道具图到下面某个道具槽位上，就用它替代 AI 生成的图（原图保留）" />
-            <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
-              items={result?.props} meta={assetMeta.props}
-              onDropRef={(id, path) => handleAssign('props', id, path)}
-              onClearRef={(id) => handleClearAssign('props', id)}
-              onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
-              onDelete={handleDeleteProp}
-              ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
-          </>
-        )
-      case 5:
         return <StoryboardSection
           items={sbItems} style={sbStyle} setStyle={setSbStyle}
           rule={sbRule} setRule={setSbRule}
@@ -1372,7 +1384,7 @@ export default function App() {
           onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
           onSave={handleSbSave} onCopy={copy}
           msg={sbState.msg} kind={sbState.kind} />
-      case 6:
+      case 4:
         return <VideoSection
           items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
           onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
@@ -1625,7 +1637,7 @@ export default function App() {
           </Box>
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图 / 视频模型</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及第 7 步的视频</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及第 5 步的视频</Typography>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -1640,7 +1652,7 @@ export default function App() {
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>
-                  视频模型（第 7 步用）
+                  视频模型（第 5 步用）
                 </Typography>
                 <Tooltip title="都是方舟协议。切档位只改模型名，地址和 Key 不变。">
                   <Typography sx={{ fontSize: 11, color: '#b6c2d1', cursor: 'help' }}>?</Typography>
@@ -1677,8 +1689,8 @@ export default function App() {
               ) : (
                 <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
                   {videoModelOf(cfg.videoModel)
-                    ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在第 7 步按这个模型收紧`
-                    : '当前是自定义模型，能力未知，第 7 步不会自动收紧参数'}
+                    ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在第 5 步按这个模型收紧`
+                    : '当前是自定义模型，能力未知，第 5 步不会自动收紧参数'}
                 </Typography>
               )}
             </Box>
