@@ -52,6 +52,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
   const [refMenuOpen, setRefMenuOpen] = useState(false)
   const [refMenuAnchor, setRefMenuAnchor] = useState(null)
   const promptFieldRef = useRef(null)
+  const mirrorRef = useRef(null)
   const promptValueRef = useRef(promptValue)
   promptValueRef.current = promptValue
   const atPosRef = useRef(-1) // 记录 @ 符号的位置
@@ -143,6 +144,33 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     let um
     while ((um = urlRe.exec(promptValue)) !== null) {
       out.push({ path: um[1], url: um[1], name: um[1], role: '参考' })
+    }
+    return out
+  })()
+
+  // 把提示词切成「普通文字 / @引用」片段，供高亮层渲染（@ 出来的图片显示蓝色）
+  const refNamesForHighlight = (Array.isArray(refs) ? refs : [])
+    .map((r) => String(r.name || r.id || '').trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+
+  const highlightParts = (() => {
+    const s = String(promptValue || '')
+    if (!s) return []
+    const out = []
+    let i = 0
+    while (i < s.length) {
+      if (s[i] === '@') {
+        const rest = s.slice(i + 1)
+        const urlM = /^(https?:\/\/[^\s@\[\]\u3000-\u303f\u4e00-\u9fa5\uff00-\uffef]+)/.exec(rest)
+        if (urlM) { out.push({ t: '@' + urlM[1], ref: true }); i += 1 + urlM[1].length; continue }
+        const nm = refNamesForHighlight.find((n) => rest.startsWith(n))
+        if (nm) { out.push({ t: '@' + nm, ref: true }); i += 1 + nm.length; continue }
+      }
+      let j = i + 1
+      while (j < s.length && s[j] !== '@') j++
+      out.push({ t: s.slice(i, j), ref: false })
+      i = j
     }
     return out
   })()
@@ -313,14 +341,40 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             可直接改提示词，输入 @ 引入素材图片（@ 出来是图片链接，会作为本镜参考图提交）
           </Typography>
         </Box>
-        <TextField
-          multiline minRows={2} maxRows={10} fullWidth size="small"
-          inputRef={promptFieldRef}
-          value={promptValue}
-          onChange={handlePromptChange}
-          placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
-          sx={{ '& textarea': { fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' } }}
-        />
+        <Box sx={{ position: 'relative' }}>
+          {promptValue ? (
+            <Box aria-hidden="true" ref={mirrorRef}
+              sx={{
+                position: 'absolute', inset: 0, px: '14px', py: '10px',
+                fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7,
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                overflow: 'hidden', pointerEvents: 'none', color: '#334155',
+              }}>
+              {highlightParts.map((p, i) => (p.ref ? (
+                <Box component="span" key={i} sx={{ color: '#2563eb', fontWeight: 600 }}>{p.t}</Box>
+              ) : (
+                <React.Fragment key={i}>{p.t}</React.Fragment>
+              )))}
+            </Box>
+          ) : null}
+          <TextField
+            multiline minRows={2} maxRows={10} fullWidth size="small"
+            inputRef={promptFieldRef}
+            value={promptValue}
+            onChange={handlePromptChange}
+            onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.target.scrollTop }}
+            placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
+            sx={{
+              '& textarea': {
+                fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7,
+                whiteSpace: 'pre-wrap', padding: '10px 14px',
+                // 有内容时文字交给下层高亮层渲染，只留下光标
+                color: promptValue ? 'transparent' : 'inherit',
+                caretColor: '#0f172a', position: 'relative', zIndex: 1,
+              },
+            }}
+          />
+        </Box>
         {/* @ 图片选择器 */}
         <Popover
           open={refMenuOpen}
