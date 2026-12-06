@@ -343,7 +343,7 @@ function netError(e, what = '模型接口') {
   return new Error(`连不上${what}${tail}，请检查 API 地址是否正确、网络是否需要代理`)
 }
 
-async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096, timeout = 240000 }) {
+async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId = '', maxTokens = 4096, timeout = 600000 }) {
   const url = `${String(baseUrl).replace(/\/$/, '')}/chat/completions`
   // 视频必须放在文本之前：先给素材，再给要求
   const content = []
