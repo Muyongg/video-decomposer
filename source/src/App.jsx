@@ -7,7 +7,7 @@ import {
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
+import HistoryIcon from '@mui/icons-material/History'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
@@ -26,7 +26,7 @@ import {
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   replaceCharacterImage, updateCharacter, deleteProp,
-  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId,
+  imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject,
 } from './core/api.js'
 import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
@@ -34,6 +34,13 @@ import {
 } from './core/constants.js'
 
 const STEPS = ['上传并拆解', '拆解结果', '人物设定图', '场景参考图', '道具参考图', '分镜提示词', '视频生成']
+
+const fmtTime = (ts) => {
+  const d = new Date(Number(ts))
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 
 // 全局只维护一套配置，所有步骤共用
 const INITIAL_CFG = {
@@ -346,6 +353,8 @@ export default function App() {
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
   const [confirmNewProject, setConfirmNewProject] = useState(false)
+  const [showProjects, setShowProjects] = useState(false)
+  const [projects, setProjects] = useState([])
   const [toast, setToast] = useState({ text: '', severity: 'success' })
   const [flowLog, setFlowLog] = useState([])
   const [usage, setUsage] = useState({ total: 0, inputTokens: 0, outputTokens: 0, images: 0, items: [] })
@@ -361,6 +370,16 @@ export default function App() {
     newSessionId()
     window.location.reload()
   }
+
+  // 打开历史项目：切回它的会话 ID 并刷新
+  const switchToProject = (sid) => {
+    if (!sid) return
+    try { localStorage.setItem('vd_sid', sid) } catch { /* ignore */ }
+    window.location.reload()
+  }
+
+  // 挂载时把当前项目记进历史（保留最近使用时间），并加载历史列表
+  useEffect(() => { setProjects(recordProject()) }, [])
   const openConfig = (hint = '', panel = 'text') => {
     if (panel === 'image') setImgError('')
     else setKeyError(hint)
@@ -1409,9 +1428,10 @@ export default function App() {
                 出图/视频模型{(imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? ' ✓' : ''}
               </Button>
             </Tooltip>
-            <Tooltip title="进度自动保存到本机浏览器，关掉再打开会恢复上次的操作（换设备或浏览器不会同步）">
-              <Chip size="small" icon={<ShieldOutlinedIcon />} color="success" variant="outlined" label="自动保存" />
-            </Tooltip>
+            <Button size="small" variant="outlined" startIcon={<HistoryIcon />} sx={{ flex: 'none' }}
+              onClick={() => { setProjects(recordProject()); setShowProjects(true) }}>
+              历史记录
+            </Button>
             <Button size="small" variant="outlined" onClick={() => setConfirmNewProject(true)} sx={{ flex: 'none' }}>
               新建项目
             </Button>
@@ -1779,6 +1799,51 @@ export default function App() {
           <Button variant="contained" color="warning" onClick={() => { setConfirmNewProject(false); doNewProject() }} sx={{ minWidth: 96 }}>
             新建项目
           </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 历史项目 */}
+      <Dialog open={showProjects} onClose={() => setShowProjects(false)} maxWidth="sm" fullWidth
+        PaperProps={{ className: 'zoom-in', sx: { borderRadius: 3 } }}>
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Typography sx={{ fontSize: 15, fontWeight: 700 }}>历史项目</Typography>
+          <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.3 }}>
+            每个项目的进度都存在本机浏览器里，点一下即可切回
+          </Typography>
+        </DialogTitle>
+        <DialogContent dividers sx={{ p: 0 }}>
+          {!projects.length ? (
+            <Typography className="hint-text" sx={{ p: 2 }}>还没有历史项目</Typography>
+          ) : (
+            <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+              {projects.map((p) => {
+                const cur = p.sid === localStorage.getItem('vd_sid')
+                return (
+                  <Box key={p.sid}
+                    onClick={() => { setShowProjects(false); switchToProject(p.sid) }}
+                    sx={{
+                      display: 'flex', alignItems: 'center', gap: 1.25, px: 2, py: 1.25, cursor: 'pointer',
+                      borderBottom: '1px solid #f1f5f9', bgcolor: cur ? '#eff6ff' : 'transparent',
+                      '&:hover': { bgcolor: '#f8fafc' },
+                    }}>
+                    <HistoryIcon sx={{ fontSize: 18, color: cur ? '#2563eb' : '#94a3b8' }} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: cur ? 600 : 400, color: cur ? '#1d4ed8' : '#334155' }}>
+                        {p.name || '未命名项目'}
+                      </Typography>
+                      <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
+                        {fmtTime(p.at)} · {String(p.sid || '').slice(0, 8)}
+                      </Typography>
+                    </Box>
+                    {cur && <Chip size="small" label="当前" color="primary" variant="outlined" sx={{ height: 20, fontSize: 11 }} />}
+                  </Box>
+                )
+              })}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5 }}>
+          <Button onClick={() => setShowProjects(false)}>关闭</Button>
         </DialogActions>
       </Dialog>
       <Snackbar open={!!toast.text} autoHideDuration={2600} onClose={() => setToast({ text: '', severity: 'success' })}

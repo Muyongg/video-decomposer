@@ -28,6 +28,27 @@ export const newSessionId = () => {
   return s
 }
 
+// 历史项目：每个用过的会话 ID 都记一份，支持在项目之间来回切换
+const PROJECTS_KEY = 'vd_projects'
+
+export function listProjects() {
+  try { return JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]') } catch { return [] }
+}
+
+export function recordProject(name = '') {
+  const list = listProjects()
+  const i = list.findIndex((p) => p.sid === SID)
+  if (i >= 0) {
+    list[i].at = Date.now()
+    if (name) list[i].name = name
+  } else {
+    list.unshift({ sid: SID, name: name || `项目 ${list.length + 1}`, at: Date.now() })
+  }
+  list.sort((a, b) => (b.at || 0) - (a.at || 0))
+  try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(list)) } catch { /* ignore */ }
+  return list
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
 
 export async function api(path, options = {}) {
