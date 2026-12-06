@@ -343,37 +343,54 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             可直接改提示词，输入 @ 引入素材图片（@ 出来是图片链接，会作为本镜参考图提交）
           </Typography>
         </Box>
-        <Box sx={{ position: 'relative' }}>
+        <Box ref={promptFieldRef} sx={{
+          position: 'relative',
+          border: '1px solid #e2e8f0', borderRadius: 1, bgcolor: '#fff',
+          transition: 'border-color .15s, box-shadow .15s',
+          '&:focus-within': { borderColor: '#93c5fd', boxShadow: '0 0 0 3px rgba(59,130,246,.10)' },
+        }}>
+          {/* 高亮层：与 textarea 使用完全相同的字体、字号、行高和内边距，保证像素级对齐 */}
           {promptValue ? (
             <Box aria-hidden="true" ref={mirrorRef}
               sx={{
-                position: 'absolute', inset: 0, px: '14px', py: '10px',
-                fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7,
-                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                overflow: 'hidden', pointerEvents: 'none', color: '#334155',
+                position: 'absolute', top: '1px', right: '1px', bottom: '1px', left: '1px',
+                padding: '9px 12px', boxSizing: 'border-box',
+                fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7, letterSpacing: 'normal',
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'break-word',
+                overflowY: 'auto', overflowX: 'hidden', pointerEvents: 'none',
+                color: '#1e293b', scrollbarWidth: 'none',
+                '&::-webkit-scrollbar': { display: 'none' },
               }}>
               {highlightParts.map((p, i) => (p.ref ? (
-                <Box component="span" key={i} sx={{ color: '#2563eb', fontWeight: 600 }}>{p.t}</Box>
+                <Box component="a" key={i} aria-disabled="true"
+                  sx={{
+                    color: '#2563eb', fontWeight: 600, textDecoration: 'none',
+                    pointerEvents: 'none', cursor: 'text', userSelect: 'none',
+                  }}>{p.t}</Box>
               ) : (
                 <React.Fragment key={i}>{p.t}</React.Fragment>
               )))}
             </Box>
           ) : null}
-          <TextField
-            multiline minRows={2} maxRows={10} fullWidth size="small"
-            inputRef={promptFieldRef}
+          <Box
+            component="textarea"
             value={promptValue}
             onChange={handlePromptChange}
             onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.target.scrollTop }}
             placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
+            rows={3}
             sx={{
-              '& textarea': {
-                fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7,
-                whiteSpace: 'pre-wrap', padding: '10px 14px',
-                // 有内容时文字交给下层高亮层渲染，只留下光标
-                color: promptValue ? 'transparent' : 'inherit',
-                caretColor: '#0f172a', position: 'relative', zIndex: 1,
-              },
+              display: 'block', width: '100%', boxSizing: 'border-box',
+              m: 0, border: 0, outline: 'none', resize: 'vertical',
+              bgcolor: 'transparent', padding: '9px 12px', minHeight: 62,
+              fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7, letterSpacing: 'normal',
+              whiteSpace: 'pre-wrap', overflowWrap: 'break-word',
+              // 有内容时文字由下层高亮层显示，textarea 只保留光标与选区
+              color: promptValue ? 'transparent' : '#1e293b',
+              WebkitTextFillColor: promptValue ? 'transparent' : 'inherit',
+              caretColor: '#0f172a',
+              '&::placeholder': { color: '#94a3b8' },
+              '&::selection': { background: 'rgba(37,99,235,.18)' },
             }}
           />
         </Box>
