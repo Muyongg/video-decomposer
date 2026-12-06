@@ -87,6 +87,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
     const next = current.slice(0, pos) + tag + separator + current.slice(pos + (hasTrigger ? 1 : 0))
     promptValueRef.current = next
     onPickRefPath?.(seg, r.path)
+    onPickRefs(seg, Array.from(new Set([...chosen, r.path])))
     onPromptChange(seg, next)
     closeRefMenu()
     requestAnimationFrame(() => {
@@ -264,8 +265,15 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
           <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
-            可直接改这一镜的生成提示词，输入 @ 引用图片
+            可直接改提示词，输入 @ 选择素材并自动挂入本镜
           </Typography>
+          <Button size="small" variant="outlined" onClick={(e) => {
+            setRefMenuAnchor(e.currentTarget)
+            atPosRef.current = -1
+            setRefMenuOpen(true)
+          }} disabled={!refs.length} sx={{ minWidth: 0, fontSize: 11.5, py: 0.25 }}>
+            @ 引入
+          </Button>
         </Box>
         <TextField
           multiline minRows={2} maxRows={10} fullWidth size="small"
@@ -398,9 +406,6 @@ export default function VideoSection({
                   label={caps ? caps.label : (videoModel || '未设模型')}
                   sx={{ height: 22, fontSize: 11, borderColor: '#cbd5e1', color: '#475569' }} />
               </Tooltip>
-              <FormControlLabel sx={{ ml: 0.5, mr: 0 }}
-                control={<Switch size="small" checked={opt.audio} onChange={(e) => setOpt((o) => ({ ...o, audio: e.target.checked }))} />}
-                label={<Typography sx={{ fontSize: 12.5 }}>带声音</Typography>} />
               <FormControlLabel sx={{ ml: 0, mr: 0 }}
                 control={<Switch size="small" checked={opt.watermark} onChange={(e) => setOpt((o) => ({ ...o, watermark: e.target.checked }))} />}
                 label={<Typography sx={{ fontSize: 12.5 }}>加水印</Typography>} />

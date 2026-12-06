@@ -353,7 +353,7 @@ export default function App() {
   const [refImages, setRefImages] = useState([])
   const [shotRefs, setShotRefs] = useState({})
   const [videoPrompts, setVideoPrompts] = useState({}) // 第 5 步逐镜覆盖的提示词（改了就按改的生成，不改沿用第 4 步）
-  const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
+  const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
   const [confirmNewProject, setConfirmNewProject] = useState(false)
@@ -969,7 +969,6 @@ export default function App() {
       ratio: videoOpt.ratio,
       resolution: videoOpt.resolution,
       watermark: videoOpt.watermark,
-      generate_audio: videoOpt.audio,
       refs: Array.from(refPaths).map(refObj),
     }
   }

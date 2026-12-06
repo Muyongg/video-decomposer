@@ -1237,9 +1237,10 @@ app.get('/api/ref_images', wrap((req, res) => {
   const cDir = path.join(dir, 'characters')
   if (fs.existsSync(cDir)) {
     for (const d of fs.readdirSync(cDir).sort()) {
-      if (!fs.existsSync(path.join(cDir, d, 'sheet.png'))) continue
+      const sheet = fs.readdirSync(path.join(cDir, d)).find((f) => /^sheet\.(png|jpe?g|webp)$/i.test(f))
+      if (!sheet) continue
       const nm = charName[d] || d
-      images.push({ path: `characters/${d}/sheet.png`, kind: '人物', id: d, name: nm, role: '角色', label: `角色 · ${nm}（定妆）` })
+      images.push({ path: `characters/${d}/${sheet}`, kind: '人物', id: d, name: nm, role: '角色', label: `角色 · ${nm}（定妆）` })
     }
   }
 
@@ -1942,7 +1943,7 @@ function fitVideoParams(caps, { resolution, duration, refCount }) {
 }
 
 // 按降级阶梯构造 content：带标注多图 → 多图无标注 → 单图 → 纯文字
-function buildContent(prompt, refs, mode) {
+function buildContent(prompt, refs, mode = 'labeled') {
   const content = []
   if (!refs.length || mode === 'text') {
     content.push({ type: 'text', text: prompt })
@@ -1963,7 +1964,7 @@ function buildContent(prompt, refs, mode) {
   return content
 }
 
-async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolution, watermark, generateAudio }) {
+async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolution, watermark }) {
   const url = `${String(cfg.baseUrl).replace(/\/$/, '')}/contents/generations/tasks`
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` }
   const base = {
@@ -1972,7 +1973,7 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     duration: Number(duration) || 5,
     resolution: resolution || '720p',
     watermark: !!watermark,
-    generate_audio: generateAudio !== false,
+    generate_audio: false,
   }
   // 只对带标注格式尝试一次降级到无标注多图/单图；绝不静默退化成纯文字，避免用户误以为参考图已生效
   const ladder = refs.length
@@ -2058,7 +2059,6 @@ app.post('/api/clip/start', wrap(async (req, res) => {
   const { taskId, degraded, mode, refUsed } = await createVideoTask(cfg, {
     prompt, refs, ratio, duration: useDur, resolution: useRes,
     watermark: !!req.body?.watermark,
-    generateAudio: req.body?.generate_audio !== false,
   })
 
   const jobs = readJobs(dir)
