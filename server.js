@@ -237,7 +237,7 @@ function pickFps(duration) {
 // 方舟的视频预处理只按 fps 抽帧，音轨默认丢弃；文档写明 video.model 必须指定为支持音频理解的模型，平台才会处理音频。
 // 所以拆解模型（视觉）根本听不到台词，dialogue 字段只能靠看嘴型猜。这里另走一路：抽音轨 → 全模态模型转写 → 按时间对齐回分镜。
 const AUDIO_MODELS = ['doubao-seed-2-0-lite-260428', 'doubao-seed-2-1-lite-260915', 'doubao-seed-2-0-mini-260428']
-const ASR_VERSION = 1
+const ASR_VERSION = 3
 
 const ASR_PROMPT = (chars) => `把这段音频里所有人声逐句转写成文字，供分镜核对台词。只输出 JSON 数组，不要代码块和解释。
 
@@ -245,8 +245,9 @@ const ASR_PROMPT = (chars) => `把这段音频里所有人声逐句转写成文�
 
 要求：
 - 逐字转写，保留口语、语气词、口音用字，不要润色、不要改写、不要省略。
-- 一句一条，按时间顺序排；句子之间有明显停顿时就断开。
+- 一句一条，按时间顺序排；单条不超过 20 个字，遇到逗号、停顿就断开，宁可多切几条也不要糊成一长段。
 - speaker：${chars ? `已知人物有「${chars}」。能从声音特征与上下文判断是谁，就写人物名；判断不了就用「男声A」「女声B」这类代称，不要瞎猜。` : '判断不了就用「男声A」「女声B」这类代称。'}
+- 每一条都必须有 speaker，不许留空；同一段换人说话时要换 speaker。
 - 听不清的片段用「（听不清）」占位，不要编造。
 - 整段没有人声就返回 []。`
 
@@ -366,26 +367,253 @@ async function transcribeDialogue(dir, cfg, videoPath, videoName, characters) {
   return { lines: [], note: `台词提取失败：${lastErr || '当前账号没有可用的音频理解模型'}` }
 }
 
+// ASR 只能听声音、认不出脸，初始说话人只能是 spk0/spk1 这类代称。
+// 这里用一次纯文本调用，拿「人物表 + 每镜画面里谁在场 + 台词里的称呼」把代称映射到具体人物。
+function normalizeSpeaker(name, charNames) {
+  const n = String(name || '').trim()
+  if (!n) return ''
+  const hit = charNames.find((c) => c && (n === c || n.includes(c) || c.includes(n)))
+  return hit || n
+}
+
+async function assignSpeakers(dir, cfg, characters, shots, lines) {
+  if (!Array.isArray(lines) || !lines.length) return lines
+  const charNames = (Array.isArray(characters) ? characters : [])
+    .map((c) => String(c?.name || '').trim()).filter(Boolean)
+  // 已经把人物名认出来的，先统一成人物表里的标准名
+  let out = lines.map((l) => ({ ...l, speaker: normalizeSpeaker(l.speaker, charNames) }))
+  const labels = Array.from(new Set(out.map((l) => l.speaker).filter((s) => /^spk\d+$/i.test(s))))
+  // 有些句子模型没给说话人，单独按下标问一遍
+  const blank = out.map((l, i) => (l.speaker ? -1 : i)).filter((i) => i >= 0)
+  if (!labels.length && !blank.length) return out
+
+  const chars = (Array.isArray(characters) ? characters : []).map((c) => {
+    const bits = [c?.appearance, c?.clothing, c?.personality].filter(Boolean).join('，')
+    return `${c?.name || c?.char_id || '人物'}：${bits || '以画面为准'}`
+  }).join('\n') || '（无）'
+  const rows = (Array.isArray(shots) ? shots : []).map((s) => {
+    const bits = [
+      s.action && `画面动作：${s.action}`,
+      s.blocking && `站位：${s.blocking}`,
+      s.plot && `剧情：${s.plot}`,
+    ].filter(Boolean).join('｜')
+    return `${s.seg_no}. ${s.time_range || ''}｜${bits || '（无画面描述）'}`
+  }).join('\n')
+  const linesText = out.map((l, i) => `[${i}] ${Number(l.start).toFixed(2)}-${Number(l.end).toFixed(2)} ${l.speaker || '（未标说话人）'}：${l.text}`).join('\n')
+
+  const system = `你是场记。下面是一段视频的台词转写，说话人还没有名字，用 ${labels.join('、')} 代指。
+
+【人物表】
+${chars}
+
+【分镜画面（什么时候、画面里出现了谁、在做什么）】
+${rows}
+
+【逐句台词】
+${linesText}
+
+任务：把每个说话人代称对应到人物表里的某个人物。
+判断依据：
+1. 这句台词出现在哪一镜，那一镜画面里出现了谁——只有一个人在说话时就是他。
+2. 台词里点名的称呼（爸、妈、老二、李国生……）和人物关系。
+3. 台词内容与人物身份是否吻合（谁在讨债、谁在劝、谁在辩解）。
+4. 同一个代称在全片只能对应同一个人物，不能一会在 A 一会在 B。
+
+另外台词里标着「（未标说话人）」的句子，请按句子下标（就是行首方括号里的数字）一并判断是谁说的。
+
+只返回一个 JSON 对象，不要代码块，不要解释：
+{"spk":{"spk0":"人物名"},"lines":{"12":"人物名"}}
+判断不了的值留空字符串。`
+
+  let text = ''
+  try {
+    const r = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system, maxTokens: 800 })
+    text = String(r.text || '')
+    recordUsage(dir, { ...r.usage, label: '说话人归属' })
+  } catch { return out }
+
+  let raw = {}
+  try {
+    const s = text.indexOf('{'), e = text.lastIndexOf('}')
+    if (s >= 0 && e > s) raw = JSON.parse(text.slice(s, e + 1)) || {}
+  } catch { return out }
+
+  // 兼容两种返回：{"spk0":"x","lines":{...}} 与扁平的 {"spk0":"x"}
+  const spkMap = raw?.spk && typeof raw.spk === 'object' ? raw.spk : raw
+  const lineMap = raw?.lines && typeof raw.lines === 'object' ? raw.lines : {}
+
+  const mapped = out.map((l, i) => {
+    const key = String(l.speaker || '')
+    const candidates = []
+    if (/^spk\d+$/i.test(key)) candidates.push(spkMap[key])
+    if (!key || /^spk\d+$/i.test(key)) candidates.push(lineMap[String(i)])
+    const name = candidates.map((x) => normalizeSpeaker(x, charNames)).find((x) => x && !/^spk\d+$/i.test(x))
+    return name ? { ...l, speaker: name } : l
+  })
+
+  // 一次没问全：把还空着的句子单独再问一遍（带上下文），比按上一句硬套可靠
+  return resolveBlankSpeakers(dir, cfg, characters, shots, mapped)
+}
+
+// 只问「这几句是谁说的」，上下文一并给出；返回结果直接改进 lines
+async function resolveBlankSpeakers(dir, cfg, characters, shots, lines) {
+  const blanks = lines.map((l, i) => (l.speaker ? -1 : i)).filter((i) => i >= 0)
+  if (!blanks.length) return lines
+  const charNames = (Array.isArray(characters) ? characters : [])
+    .map((c) => String(c?.name || '').trim()).filter(Boolean)
+  if (!charNames.length) return lines
+
+  const shotOf = (t) => (Array.isArray(shots) ? shots : []).find((s) => t >= Number(s.start) - 0.35 && t <= Number(s.end) + 0.35) || null
+  const blockFor = (i) => {
+    const l = lines[i]
+    const s = shotOf(Number(l.start) || 0)
+    const ctx = [i - 1, i + 1].filter((k) => k >= 0 && k < lines.length)
+      .map((k) => `  ${lines[k].speaker ? lines[k].speaker + '：' : '（未标）：'}${String(lines[k].text).slice(0, 60)}`)
+      .join('\n')
+    return `[${i}] ${Number(l.start).toFixed(2)}-${Number(l.end).toFixed(2)} 台词：${String(l.text).slice(0, 120)}
+  所在镜头：${s ? `${s.seg_no}｜${s.action || ''}｜站位：${s.blocking || ''}` : '（未知）'}
+  上下文：
+${ctx || '  （无）'}`
+  }
+  const system = `这段视频的台词里，下面这些句子还没标出说话人。请判断每一句是谁说的。
+
+【可选人物】（只能用这里面的名字）
+${charNames.join('、')}
+
+【待判断】
+${blanks.map(blockFor).join('\n\n')}
+
+判断依据：这句话所在镜头画面里出现了谁、在做什么；台词里点名的称呼和人物关系；内容的立场（谁在讨要、谁在辩解、谁在劝架）。
+每一句都必须给答案，不能留空。只返回 JSON，键是方括号里的下标，值是人物名，不要代码块不要解释：
+{"${blanks[0]}":"人物名"}`
+
+  let text = ''
+  try {
+    const r = await aiChat({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, system, maxTokens: 800 })
+    text = String(r.text || '')
+    recordUsage(dir, { ...r.usage, label: '说话人归属（补空）' })
+  } catch { return lines }
+
+  let map = {}
+  try {
+    const s = text.indexOf('{'), e = text.lastIndexOf('}')
+    if (s >= 0 && e > s) map = JSON.parse(text.slice(s, e + 1)) || {}
+  } catch { return lines }
+
+  return lines.map((l, i) => {
+    if (l.speaker) return l
+    const name = normalizeSpeaker(map[String(i)], charNames)
+    return name && charNames.includes(name) ? { ...l, speaker: name } : l
+  })
+}
+
 // 把转写结果按时间落回各镜：一句台词归到它中点所在的那一镜
+// 人物表里常是「中年男子（老二/李阳）」这种长名，台词前缀取真正的名字就够了
+function shortPersonName(name) {
+  const n = String(name || '').trim()
+  if (!n) return ''
+  const m = n.match(/[（(]([^）)]*)[）)]/)
+  const before = n.split(/[（(]/)[0].trim()
+  const inner = (m ? m[1] : '').split(/[\/／、,，]/).map((x) => x.trim()).filter(Boolean)
+  const innerLast = inner.length ? inner[inner.length - 1] : ''
+  const generic = /男子|女子|男人|女人|男性|女性|男孩|女孩|老人|老者|少年|身影|路人|群众/.test(before)
+  const pick = generic && innerLast ? innerLast : before
+  return pick.length > 10 ? pick.slice(0, 10) : pick
+}
+
 function applyDialogue(shots, lines) {
   if (!Array.isArray(lines) || !lines.length) return
-  for (const s of shots) {
-    const start = Number(s.start) || 0
-    const end = Number(s.end) || start
-    const inside = lines.filter((l) => {
-      const mid = (l.start + Math.max(l.end, l.start)) / 2
-      return mid >= start - 0.35 && mid <= end + 0.35
-    })
-    if (!inside.length) continue
-    const parts = []
-    for (const l of inside) {
-      const who = l.speaker && !/^spk\d+$/i.test(l.speaker) ? `${l.speaker}：` : ''
-      // 一句话太长就按句号/问号/叹号拆开，分镜表读起来不至于糊成一片
-      const sentences = String(l.text).split(/(?<=[。！？!?])/).map((x) => x.trim()).filter(Boolean)
-      if (sentences.length > 1 && !who) parts.push(...sentences)
-      else parts.push(who + sentences.join(''))
+  const bucket = new Map() // seg_no -> [{ speaker, text }]
+  const push = (seg, speaker, text) => {
+    const t = String(text || '').trim()
+    if (!t) return
+    if (!bucket.has(seg)) bucket.set(seg, [])
+    bucket.get(seg).push({ speaker: speaker || '', text: t })
+  }
+
+  for (const l of lines) {
+    const ls = Number(l.start) || 0
+    const le = Math.max(Number(l.end) || ls, ls)
+    const spk = l.speaker && !/^spk\d+$/i.test(l.speaker) ? l.speaker : ''
+    // 找这句落在哪些镜头里，按时间重叠加权
+    const hits = (Array.isArray(shots) ? shots : [])
+      .map((s) => ({
+        seg: s.seg_no,
+        ov: Math.max(0, Math.min(le, Number(s.end) || 0) - Math.max(ls, Number(s.start) || 0)),
+      }))
+      .filter((h) => h.ov > 0.2)
+    if (!hits.length) {
+      // 完全落在镜头缝隙里，归最近的一镜，别把台词丢了
+      let best = shots[0]
+      for (const s of shots) {
+        if (Math.abs(Number(s.start) - ls) < Math.abs(Number(best.start) - ls)) best = s
+      }
+      if (best) push(best.seg_no, spk, l.text)
+      continue
     }
-    s.dialogue = parts.join('；')
+    if (hits.length === 1) {
+      push(hits[0].seg, spk, l.text)
+      continue
+    }
+    // 一句横跨多镜：按标点拆成小句，再按各镜时长比例分过去，避免整段只落一镜
+    let clauses = String(l.text).split(/(?<=[。！？!?；;])/).map((x) => x.trim()).filter(Boolean)
+    if (clauses.length < hits.length) {
+      clauses = String(l.text).split(/(?<=[，。！？!?；;、])/).map((x) => x.trim()).filter(Boolean)
+    }
+    if (clauses.length < hits.length) {
+      // 连标点都没有（ASR 常把整段合成一句）：按各镜时长占比切字数，至少不让别的镜头空着
+      const chars = Array.from(String(l.text).trim())
+      const totalOv = hits.reduce((a, h) => a + h.ov, 0) || 1
+      // 切口别落在字中间：往后找最近的语气词/标点，读起来才像人话
+      const snap = (idx) => {
+        for (let d = 0; d <= 8; d++) {
+          for (const j of [idx + d, idx - d]) {
+            if (j <= 0 || j >= chars.length) continue
+            if (/[，。！？!?；;、啊呢吧吗嘛呀哦]/.test(chars[j - 1])) return j
+          }
+        }
+        return idx
+      }
+      let cursor = 0
+      hits.forEach((h, idx) => {
+        const left = hits.length - idx - 1
+        const raw = idx === hits.length - 1
+          ? chars.length
+          : Math.max(1, Math.min(chars.length - left, Math.round(chars.length * h.ov / totalOv) + cursor))
+        const cut = idx === hits.length - 1 ? chars.length : snap(raw)
+        const want = Math.max(0, cut - cursor)
+        if (want > 0) push(h.seg, spk, chars.slice(cursor, cursor + want).join(''))
+        cursor += want
+      })
+      continue
+    }
+    const total = hits.reduce((a, h) => a + h.ov, 0) || 1
+    let rest = clauses.slice()
+    hits.forEach((h, idx) => {
+      const left = hits.length - idx - 1
+      const want = idx === hits.length - 1
+        ? rest.length
+        : Math.max(1, Math.min(rest.length - left, Math.round(clauses.length * h.ov / total)))
+      push(h.seg, spk, rest.slice(0, want).join(''))
+      rest = rest.slice(want)
+    })
+    if (rest.length) push(hits[hits.length - 1].seg, spk, rest.join(''))
+  }
+
+  // ASR 有结果就以它为准：没人说话的镜头不再保留模型猜的台词
+  for (const s of shots) {
+    const parts = bucket.get(s.seg_no) || []
+    // 同一个人连着说，合成一句，不要每个小句都重复一遍名字
+    const merged = []
+    for (const p of parts) {
+      const last = merged[merged.length - 1]
+      if (last && last.speaker === p.speaker) last.text += p.text
+      else merged.push({ ...p })
+    }
+    s.dialogue = merged.map((p) => {
+      const who = shortPersonName(p.speaker)
+      return who ? `${who}：${p.text}` : p.text
+    }).join('；')
   }
 }
 
@@ -917,11 +1145,23 @@ async function runDecompose(dir, p, stage) {
   let dialogueNote = ''
   try {
     stage('asr')
-    const asr = await transcribeDialogue(dir, { baseUrl, apiKey }, videoPath, videoName, result.characters)
+    let asr = await transcribeDialogue(dir, { baseUrl, apiKey }, videoPath, videoName, result.characters)
     if (asr.lines.length) {
-      applyDialogue(shots, asr.lines)
+      // 声音认不出脸，再补一次归属推断，把 spk0 换成人物名
+      stage('asr:speaker')
+      const resolved = await assignSpeakers(dir, { baseUrl, apiKey, model }, result.characters, shots, asr.lines)
+      asr = { ...asr, lines: resolved }
+      // 归属结果写回缓存，下次重跑不用再算
+      try {
+        fs.writeFileSync(
+          path.join(dir, 'audio', `${path.parse(videoName).name}.asr.json`),
+          JSON.stringify({ version: ASR_VERSION, lines: resolved, note: asr.note || '' }, null, 2),
+          'utf8',
+        )
+      } catch { /* ignore */ }
+      applyDialogue(shots, resolved)
       if (result._reportIsAuto) result.text_report = buildShotReport(shots)
-      result.dialogue_full = asr.lines
+      result.dialogue_full = resolved
         .map((l) => `${mmss(l.start)} ${l.speaker && !/^spk\d+$/i.test(l.speaker) ? l.speaker : '旁白'}：${l.text}`)
         .join('\n')
     }
@@ -1923,10 +2163,11 @@ ${style}
 - action：主体短名 + 本镜变化点，按「原有任务→触发→感知识别→判断→主导冲动＋反向力道→行动＋余波」编排，动作精确到肢体与表情并写全全身四层；情绪一律物理化，禁情绪词。
 - scene：光照落在皮肤上的分布 + 环境动态三到四项 + 前景中景背景空气四层。
 - style：全片统一风格词 + 反 CG 三锁，逐镜同一组文字；画幅由参数控制，不写进提示词。
-- audio：只写环境音和动作音，不要写台词（避免生成字幕）；不要背景音乐（BGM），只生成音效；无音效写「无音效」。
+- audio：先写对白，再写环境音与动作音。对白必须逐字照搬分镜表里「台词」列的原文，按「角色：台词」写，一句一行用「｜」隔开，不要改写、不要润色、不要翻译；分镜表里该镜台词为「无」就不写对白。环境音与动作音放在对白之后，不要背景音乐（BGM）。**绝对不要写「字幕」「画外音文字」「屏幕文字」这类会烧进画面的内容**——台词是给人演的，不是给画面打字幕的。
+  示例：李国生：你给我的我早就还清了。｜年轻男子：那是我给你的最后一点孝心。｜环境音：铁门吱呀、风吹塑料布；动作音：皮鞋踩在水泥地上
 - **action 字段末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在 action 文本末尾加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
 - 所有字段都是纯文本，不得含换行符；不得出现「镜号」「时长」等额外字段。
-- 五字段合计 280～450 字，六条必写内容全部覆盖。
+- 五字段合计 280～450 字，六条必写内容全部覆盖。audio 里的对白是逐字照搬的，对白本身不计入这个字数上限。
 
 数组必须正好 ${segs.length} 项，seg_no 与分镜表一一对应。`
   }
@@ -1937,7 +2178,7 @@ ${style}
 1. 为每一镜写一条中文提示词，只描述画面里发生什么，不写镜头分析、不写解释。
 2. 每条包含：主体（谁，外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
 3. 每条 60～120 字，不要出现「第X镜」「分镜」「提示词」这类词，不要用分号罗列，写成连贯描述。
-4. 不要在提示词里写台词或字幕内容，只描述画面动作和表情。
+4. 台词按「角色：台词」照搬分镜表原文，逐字不改写、不翻译；不要写「字幕」。分镜表该镜台词为「无」就不写台词，只描述画面动作和表情。
 5. **在提示词末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在提示词最后加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
 6. 时长按台词量与动作量给 4～30 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～15 秒。
 7. 同一角色在不同镜头中的外貌、发型、服装描述必须逐字一致，不能换说法。
@@ -2154,10 +2395,10 @@ const REF_MAX = 6
 // 视频模型能力表（与前端 constants.js 的 VIDEO_MODELS 对齐，数值取自方舟官方文档）
 // 前端已经按模型收紧过选项，这里再兜一道：旧参数、自定义模型、直接调接口的情况都能对上
 const VIDEO_CAPS = {
-  'doubao-seedance-2-5-260628': { maxDuration: 30, resolutions: ['480p', '720p', '1080p'], refMax: 30 },
-  'doubao-seedance-2-0-260128': { maxDuration: 15, resolutions: ['480p', '720p', '1080p', '4k'], refMax: 9 },
-  'doubao-seedance-2-0-fast-260128': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9 },
-  'doubao-seedance-2-0-mini-260615': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9 },
+  'doubao-seedance-2-5-260628': { maxDuration: 30, resolutions: ['480p', '720p', '1080p'], refMax: 30, audio: true },
+  'doubao-seedance-2-0-260128': { maxDuration: 15, resolutions: ['480p', '720p', '1080p', '4k'], refMax: 9, audio: false },
+  'doubao-seedance-2-0-fast-260128': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9, audio: false },
+  'doubao-seedance-2-0-mini-260615': { maxDuration: 15, resolutions: ['480p', '720p'], refMax: 9, audio: false },
 }
 const videoCapsOf = (m) => VIDEO_CAPS[String(m || '').trim()] || null
 
@@ -2208,7 +2449,7 @@ function buildContent(prompt, refs, mode = 'multi') {
   return content
 }
 
-async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolution, watermark }) {
+async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolution, watermark, audio }) {
   const url = `${String(cfg.baseUrl).replace(/\/$/, '')}/contents/generations/tasks`
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` }
   const base = {
@@ -2217,7 +2458,8 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     duration: Number(duration) || 5,
     resolution: resolution || '720p',
     watermark: !!watermark,
-    generate_audio: false,
+    // 2.5 支持出声：台词写进 audio 字段后，这里打开才会真的说话；2.0 系列没有音频能力
+    generate_audio: !!audio,
   }
   // 参考图只按「多图 → 单图」降级；绝不静默退化成纯文字，避免用户误以为参考图已生效
   const ladder = refs.length
@@ -2328,15 +2570,21 @@ app.post('/api/clip/start', wrap(async (req, res) => {
   const useDur = fit.dur
   const notes = fit.notes.slice()
   if (rawRefs.length > REF_MAX) notes.push(`参考图最多 ${REF_MAX} 张，超出的已略过`)
+  // 出声要模型支持：2.5 可以，2.0 系列不支持，旧参数或自定义模型一律按不支持处理
+  let useAudio = !!req.body?.audio
+  if (useAudio && !(caps && caps.audio)) {
+    useAudio = false
+    notes.push('该模型不支持生成声音，本条按无声出片')
+  }
 
   const { taskId, degraded, mode, refUsed } = await createVideoTask(cfg, {
     prompt, refs, ratio, duration: useDur, resolution: useRes,
-    watermark: !!req.body?.watermark,
+    watermark: !!req.body?.watermark, audio: useAudio,
   })
 
   const jobs = readJobs(dir)
   jobs[String(segNo)] = {
-    seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration: useDur, resolution: useRes,
+    seg_no: segNo, taskId, status: 'queued', prompt, ratio, duration: useDur, resolution: useRes, audio: useAudio,
     createdAt: Date.now(), error: '', file: '', degraded, mode,
     notes,
     refCount: refUsed,
@@ -2346,7 +2594,7 @@ app.post('/api/clip/start', wrap(async (req, res) => {
     refNames: refs.slice(0, refUsed).map((r) => `${r.role}「${r.name}」`),
   }
   writeJobs(dir, jobs)
-  res.json({ ok: true, seg_no: segNo, taskId, degraded, refUsed, refs: refs.length, skipped, notes, resolution: useRes, duration: useDur })
+  res.json({ ok: true, seg_no: segNo, taskId, degraded, refUsed, refs: refs.length, skipped, notes, resolution: useRes, duration: useDur, audio: useAudio })
 }))
 
 // 轮询：把已完成的视频下载到本地（官方视频 URL 24 小时过期，必须落地）

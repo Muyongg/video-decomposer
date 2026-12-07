@@ -578,6 +578,14 @@ export default function VideoSection({
               <FormControlLabel sx={{ ml: 0, mr: 0 }}
                 control={<Switch size="small" checked={opt.watermark} onChange={(e) => setOpt((o) => ({ ...o, watermark: e.target.checked }))} />}
                 label={<Typography sx={{ fontSize: 12.5 }}>加水印</Typography>} />
+              <Tooltip title={caps && !caps.audio
+                ? '这个模型不支持生成声音，换成 Seedance 2.5 才能让人物开口'
+                : '按提示词里的「角色：台词」让人物开口说话；关掉则只有环境音效'}>
+                <FormControlLabel sx={{ ml: 0, mr: 0 }} disabled={!!(caps && !caps.audio)}
+                  control={<Switch size="small" checked={!!opt.audio && !(caps && !caps.audio)}
+                    onChange={(e) => setOpt((o) => ({ ...o, audio: e.target.checked }))} />}
+                  label={<Typography sx={{ fontSize: 12.5, color: caps && !caps.audio ? 'text.disabled' : 'inherit' }}>生成声音</Typography>} />
+              </Tooltip>
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', rowGap: 0.75,
               borderTop: '1px dashed #e2e8f0', pt: 1 }}>
