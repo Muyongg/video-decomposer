@@ -141,6 +141,9 @@ export const genPrompts = (payload) => post('/api/gen_prompts', payload)
 export const genViews = (payload) => post('/api/gen_views', payload)
 export const replaceCharacterImage = (payload) => post('/api/character_replace', payload)
 export const updateCharacter = (payload) => post('/api/update_character', payload)
+// 人物设定图的「补充要求」：生图跑偏（比如出成外国人）时追加一句，按角色存
+export const getCharExtras = () => api('/api/char_extras')
+export const saveCharExtra = (payload) => post('/api/char_extras', payload)
 export const deleteProp = (payload) => post('/api/delete_prop', payload)
 // 通用后台任务进度（拆解 / 设定图 / 场景 / 道具）：单次请求都是毫秒级，不会被网关掐断
 export const jobStatus = (key) => api(`/api/job_status?key=${encodeURIComponent(key)}`)

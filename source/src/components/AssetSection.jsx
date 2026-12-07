@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react'
 import {
   Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, MenuItem, Select, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
+  FormControlLabel, IconButton, MenuItem, Select, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material'
 import ImageIcon from '@mui/icons-material/Image'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
@@ -218,8 +218,18 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
   )
 }
 
+// 常见跑偏的一句话补充：点一下就填进去，不用自己想措辞
+const QUICK_EXTRAS = [
+  '中国人，东亚面孔，黑发黑眼',
+  '不要欧美面孔',
+  '素颜，无妆，自然肤质',
+  '年龄再大一些',
+  '年龄再小一些',
+]
+
 export function CharacterViews({
   characters, charId, setCharId, onGenOne, onGenAll, busy, busyId, state, generated = {}, onReplace,
+  extras = {}, onExtraChange, onExtraCommit, onExtraAll,
 }) {
   const [promptOpen, setPromptOpen] = useState(false)
   const fileRef = useRef(null)
@@ -239,6 +249,18 @@ export function CharacterViews({
   const remain = list.filter((x) => !doneIds.includes(x.id))
   const cur = generated[charId]
   const curName = list.find((x) => x.id === charId)?.name || ''
+
+  // 补充要求的两个动作：本地改 + 落盘（点一下/失焦都存，不用记得手动保存）
+  const curExtra = String(extras[charId] || '')
+  const applyExtra = (text) => {
+    onExtraChange?.(charId, text)
+    onExtraCommit?.(charId, text)
+  }
+  const addQuick = (s) => {
+    const t = curExtra.trim()
+    if (t.includes(s)) return
+    applyExtra(t ? `${t}；${s}` : s)
+  }
 
   return (
     <Box>
@@ -296,6 +318,49 @@ export function CharacterViews({
                 </Box>
               )
             })}
+          </Box>
+
+          {/* 生成补充要求：出图跑偏（出成外国人、妆太浓、年龄不对）时改这一句就行 */}
+          <Box sx={{ mb: 1.5, p: 1.3, border: '1px solid #e6ebf2', borderRadius: 2, bgcolor: '#fbfcff' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.8, flexWrap: 'wrap' }}>
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#1e293b' }}>
+                设定图补充要求（可选）
+              </Typography>
+              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+                追加到提示词最后 · 只作用于{curName ? `「${curName}」` : '当前人物'}
+              </Typography>
+              <Box sx={{ flex: 1 }} />
+              <Button size="small" disabled={busy || !charId || !curExtra.trim()}
+                onClick={() => { applyExtra('') }} sx={{ fontSize: 11.5, minWidth: 0, py: 0 }}>清空</Button>
+              <Button size="small" disabled={busy || !charId || !curExtra.trim() || list.length < 2}
+                onClick={() => onExtraAll?.(curExtra)} sx={{ fontSize: 11.5, minWidth: 0, py: 0 }}>
+                应用到全部角色
+              </Button>
+            </Box>
+            <TextField
+              value={curExtra}
+              onChange={(e) => onExtraChange?.(charId, e.target.value)}
+              onBlur={(e) => onExtraCommit?.(charId, e.target.value)}
+              placeholder="例：中国人，东亚面孔，黑发黑眼；不要欧美面孔"
+              multiline minRows={2} maxRows={5} fullWidth size="small"
+              disabled={busy || !charId}
+              inputProps={{ maxLength: 200 }}
+              helperText="想要什么样就直接写什么样（「东亚面孔」比「不要外国人」更管用）；改了这句再点重新生成，旧图不会再被拿来当参考，错的脸才改得掉。"
+              FormHelperTextProps={{ sx: { fontSize: 10.5, mx: 0, mt: 0.6, lineHeight: 1.5 } }}
+              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+            />
+            <Box sx={{ display: 'flex', gap: 0.6, flexWrap: 'wrap', mt: 0.8 }}>
+              {QUICK_EXTRAS.map((s) => {
+                const on = curExtra.includes(s)
+                return (
+                  <Chip key={s} size="small" label={s} disabled={busy || !charId}
+                    onClick={() => addQuick(s)}
+                    variant={on ? 'filled' : 'outlined'}
+                    color={on ? 'primary' : 'default'}
+                    sx={{ fontSize: 11, height: 24 }} />
+                )
+              })}
+            </Box>
           </Box>
 
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>

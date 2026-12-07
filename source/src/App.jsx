@@ -28,6 +28,7 @@ import {
   clipStart, clipPoll, clipReset, clipVideoUrl, getRefImages, uploadLocalRef, deleteLocalRef,
   listLocalRefs, assignRef, clearAssignedRef, getAssets, getLatest, getFrames,
   replaceCharacterImage, updateCharacter, deleteProp, getAssetLibrary, deleteAsset,
+  getCharExtras, saveCharExtra,
   imageUrl, assetImageUrl, storedKey, storedImgKey, storedVidKey, storedCfg, newSessionId, listProjects, recordProject, renameProject, deleteProject,
 } from './core/api.js'
 import {
@@ -325,6 +326,7 @@ export default function App() {
 
   const [charState, setCharState] = useState({ msg: '', kind: '' })
   const [charViews, setCharViews] = useState({})   // { [charId]: { name, fixedDesc, images } }
+  const [charExtras, setCharExtras] = useState({})  // { [charId]: '补充要求' } 生图跑偏时追加的一句
   const [charBusyId, setCharBusyId] = useState('')
   const [sceneState, setSceneState] = useState(emptyAsset())
   const [propState, setPropState] = useState(emptyAsset())
@@ -558,6 +560,7 @@ export default function App() {
         markDone(2)
       }
     }).catch(() => {})
+    getCharExtras().then((d) => setCharExtras(d.extras || {})).catch(() => {})
     refreshUsage()
   }, [refreshUsage])
 
@@ -676,15 +679,16 @@ export default function App() {
   const doCharViews = async (id = charId) => {
     if (!id) throw new Error('请先完成拆解并选择人物')
     setCharBusyId(id)
-    const p = await genPrompts({ ...apiPayload(), char_id: id }) // 自动先生成提示词
-    const started = await genViews({ ...apiPayload(), char_id: id })
+    const extra = (charExtras[id] || '').trim()
+    const p = await genPrompts({ ...apiPayload(), char_id: id, extra }) // 自动先生成提示词
+    const started = await genViews({ ...apiPayload(), char_id: id, extra })
     // 出图也是后台任务：拿任务号去轮询，避免请求挂太久被网关掐断
     const data = started.async
       ? await waitJob(`views:${String(id).replace(/[^\w\-]/g, '_')}`, '生成设定图')
       : started
     const imgs = {}
     Object.entries(data.views || {}).forEach(([v, url]) => { imgs[v] = resolveImg(url) })
-    setCharViews((m) => ({ ...m, [id]: { name: data.name, fixedDesc: data.fixed_desc, prompt: p.prompts?.sheet || data.prompt || '', images: imgs } }))
+    setCharViews((m) => ({ ...m, [id]: { name: data.name, fixedDesc: data.fixed_desc, prompt: p.prompts?.sheet || data.prompt || '', extra, images: imgs } }))
     markDone(2)
     setCharBusyId('')
     return data
@@ -772,6 +776,37 @@ export default function App() {
       })
       notify(failed.length ? `${okCount} 个完成，${failed.length} 个失败` : '全部角色的设定图已生成', failed.length ? 'warning' : 'success')
     } finally { setCharBusyId(''); clearStage(); refreshUsage() }
+  }
+
+  // 人物图补充要求：打字只改本地，失焦/点生成时再落盘
+  const setCharExtraLocal = (id, text) => {
+    if (!id) return
+    setCharExtras((m) => {
+      const n = { ...m }
+      const t = String(text ?? '')
+      if (t.trim()) n[id] = t; else delete n[id]
+      return n
+    })
+  }
+
+  const commitCharExtra = async (id, text) => {
+    if (!id) return
+    const t = String(text ?? '').trim()
+    try { await saveCharExtra({ ...apiPayload(), char_id: id, extra: t }) } catch { /* 保存失败不影响出图，生成时会再带一次 */ }
+  }
+
+  // 一句话应用到全部角色（大多数人是因为「出成外国人」才需要这句）
+  const applyExtraToAll = async (text) => {
+    const t = String(text ?? '').trim()
+    const ids = characters.map((c, i) => c.char_id || String(i))
+    setCharExtras(t ? Object.fromEntries(ids.map((id) => [id, t])) : {})
+    try {
+      const d = await saveCharExtra({ ...apiPayload(), extras: t ? Object.fromEntries(ids.map((id) => [id, t])) : {} })
+      setCharExtras(d.extras || {})
+      notify(t ? `已应用到 ${ids.length} 个角色` : '已清空全部角色的补充要求')
+    } catch (e) {
+      notify(`保存失败：${e.message}`, 'error')
+    }
   }
 
   const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1') => {
@@ -1467,6 +1502,8 @@ export default function App() {
               <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
                 onGenOne={handleCharViews} onGenAll={handleGenAllChars}
                 busy={busy} busyId={charBusyId} state={charState} generated={charViews}
+                extras={charExtras} onExtraChange={setCharExtraLocal}
+                onExtraCommit={commitCharExtra} onExtraAll={applyExtraToAll}
                 onReplace={replaceCharImage} />
             )}
             {refTab === 'scene' && (

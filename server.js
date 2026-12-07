@@ -1370,11 +1370,34 @@ app.get('/api/latest', wrap((req, res) => {
 
 // ---------- 阶段三A：人物设定图（单张 16:9 四宫格） ----------
 // 规范：横向 2×2 四宫格 = 正面全身 / 正侧面全身 / 背面全身 / 面部特写，纯色中性中灰背景(#808080)
-function charSheetPrompt(c) {
+// 每个角色的「补充要求」：生图跑偏（最常见是出成外国人）时在这里追加一句话
+function charExtrasPath(dir) { return path.join(dir, 'char_extras.json') }
+function readCharExtras(dir) {
+  const p = charExtrasPath(dir)
+  if (!fs.existsSync(p)) return {}
+  try {
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'))
+    const map = raw && typeof raw === 'object' ? raw : {}
+    const out = {}
+    for (const [k, v] of Object.entries(map)) {
+      const t = String(v || '').trim()
+      if (t) out[k] = t
+    }
+    return out
+  } catch { return {} }
+}
+function writeCharExtras(dir, map) {
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(charExtrasPath(dir), JSON.stringify(map || {}, null, 2), 'utf8')
+}
+
+function charSheetPrompt(c, extra = '') {
   const name = c.name || '未知角色'
   const desc = [c.appearance, c.clothing, c.personality].filter(Boolean).join('；') || '以视频画面为准'
+  const add = String(extra || '').trim()
   const fixed = `人物：${name}；外貌与穿搭：${desc}。全程保持同一张脸、同一套服装、同一发型。`
-  const prompt = [
+    + (add ? ` 补充要求：${add}。` : '')
+  const lines = [
     '16:9横版角色设定图（character sheet），严格按横向2×2四宫格排版：四格等大、间距均匀、边距一致，格与格之间互不重叠。',
     '画面1（左上）：全身正面直立视角，正对镜头，双臂自然垂放，双脚并拢站立；',
     '画面2（右上）：全身正侧面视角，身体旋转90度侧对镜头，面部侧轮廓清晰，站姿与画面1等高；',
@@ -1384,8 +1407,11 @@ function charSheetPrompt(c) {
     `角色设定：${name}；外貌与穿搭：${desc}。`,
     '视觉对齐：四个画面为同一角色，身高比例严格一致，五官位置、发型、服装褶皱在不同视角下完全契合，表情中性。',
     '超高清，超写实，8K，CG建模渲染，细节锐利，均匀柔光。',
-  ].join('')
-  return { fixed, prompt }
+  ]
+  // 补充要求放最后：优先级最高，但不能盖掉四宫格排版与「同一个人」这两条硬约束
+  if (add) lines.push(`补充要求（优先满足，且不得改变四宫格排版与四格为同一人的设定）：${add}。`)
+  const prompt = lines.join('')
+  return { fixed, prompt, extra: add }
 }
 
 app.post('/api/gen_prompts', wrap(async (req, res) => {
@@ -1394,24 +1420,38 @@ app.post('/api/gen_prompts', wrap(async (req, res) => {
   const chars = Array.isArray(result.characters) ? result.characters : []
   const c = chars.find((x) => x.char_id === req.body?.char_id) || chars[0]
   if (!c) throw new Error('没有人物数据，请先完成阶段二拆解')
-  const { fixed, prompt } = charSheetPrompt(c)
+  const extra = typeof req.body?.extra === 'string' ? req.body.extra.trim() : (readCharExtras(dir)[c.char_id] || '')
+  const { fixed, prompt } = charSheetPrompt(c, extra)
   res.json({
-    ok: true, fixed_desc: fixed, prompts: { sheet: prompt },
+    ok: true, fixed_desc: fixed, prompts: { sheet: prompt }, extra,
     lock_strategy: '固定描述串逐字复用 + 同一张图内四宫格视角对齐 + 重生成时以已有设定图作参考',
   })
 }))
 
 // 生成人物设定图：单张也要二三十秒起步，同样走后台任务
-async function runGenViews(dir, cfg, c, charId, stage) {
-  const { fixed, prompt } = charSheetPrompt(c)
+async function runGenViews(dir, cfg, c, charId, stage, extra = '') {
+  const add = String(extra || '').trim()
+  const { fixed, prompt } = charSheetPrompt(c, add)
   const outDir = path.join(dir, 'characters', charId)
   fs.mkdirSync(outDir, { recursive: true })
   if (stage) stage('ai')
 
-  // 已生成过就把它当参考图，重生成还是同一张脸
+  const stored = path.join(dir, 'characters.json')
+  let prevList = []
+  if (fs.existsSync(stored)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(stored, 'utf8'))
+      prevList = Array.isArray(raw) ? raw : (raw.characters || [])
+    } catch { prevList = [] }
+  }
+  const prevEntry = prevList.find((x) => x.char_id === c.char_id)
+
+  // 已生成过就把它当参考图，重生成还是同一张脸；
+  // 但补充要求改过（比如上一次出成外国人）就故意不拿旧图当参考，否则错的脸会被一直锁住
+  const sameRule = String(prevEntry?.extra || '') === add
   let reference = null
   const prevFile = path.join(outDir, 'sheet.png')
-  if (fs.existsSync(prevFile)) {
+  if (sameRule && fs.existsSync(prevFile)) {
     reference = `data:image/png;base64,${fs.readFileSync(prevFile).toString('base64')}`
   }
 
@@ -1420,15 +1460,13 @@ async function runGenViews(dir, cfg, c, charId, stage) {
   fs.writeFileSync(prevFile, buf)
 
   const views = { sheet: `characters/${charId}/sheet.png` }
-  const stored = path.join(dir, 'characters.json')
-  const prev = fs.existsSync(stored) ? JSON.parse(fs.readFileSync(stored, 'utf8')) : []
-  const next = Array.isArray(prev) ? prev : []
+  const next = prevList.length ? prevList : []
   const idx = next.findIndex((x) => x.char_id === c.char_id)
-  const entry = { ...c, locked: true, fixed_desc: fixed, prompt, views }
+  const entry = { ...c, locked: true, fixed_desc: fixed, prompt, extra: add, views }
   if (idx >= 0) next[idx] = entry; else next.push(entry)
   fs.writeFileSync(stored, JSON.stringify(next, null, 2), 'utf8')
   recordUsage(dir, { type: 'image', model: cfg.imageModel, count: 1, cost: +IMAGE_PRICE_PER.toFixed(4), label: `人物设定图（${c.name || '角色'}）` })
-  return { ok: true, name: c.name || '未知角色', fixed_desc: fixed, prompt, views }
+  return { ok: true, name: c.name || '未知角色', fixed_desc: fixed, prompt, extra: add, views }
 }
 
 app.post('/api/gen_views', wrap(async (req, res) => {
@@ -1439,13 +1477,48 @@ app.post('/api/gen_views', wrap(async (req, res) => {
   const c = chars.find((x) => x.char_id === req.body?.char_id) || chars[0]
   if (!c) throw new Error('没有人物数据，请先完成阶段二拆解')
   const charId = String(c.char_id || 'C01').replace(/[^\w\-]/g, '_')
+  // 补充要求：前端传了就存下来并直接用，没传就沿用上次存的那句
+  const map = readCharExtras(dir)
+  let extra = map[c.char_id] || ''
+  if (typeof req.body?.extra === 'string') {
+    extra = req.body.extra.trim()
+    if (extra) map[c.char_id] = extra
+    else delete map[c.char_id]
+    writeCharExtras(dir, map)
+  }
   const key = `views:${charId}`
   const cur = jobView(getJobState(dir, key))
   if (cur && cur.status === 'running') {
     return res.json({ ok: true, async: true, status: 'running', resumed: true, stage: cur.stage })
   }
-  startJob(dir, key, (stage) => runGenViews(dir, cfg, c, charId, stage))
+  startJob(dir, key, (stage) => runGenViews(dir, cfg, c, charId, stage, extra))
   res.json({ ok: true, async: true, status: 'running' })
+}))
+
+// 角色「补充要求」：读写。生图跑偏时只改这一句，不用动拆解出来的人物描述
+app.get('/api/char_extras', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  res.json({ ok: true, extras: readCharExtras(dir) })
+}))
+
+app.post('/api/char_extras', wrap((req, res) => {
+  const { dir } = sessionDir(req, res)
+  const map = readCharExtras(dir)
+  const body = req.body || {}
+  if (body.extras && typeof body.extras === 'object') {
+    // 整份覆盖（「应用到全部角色」用这条）
+    for (const [k, v] of Object.entries(body.extras)) {
+      const t = String(v == null ? '' : v).trim()
+      if (t) map[k] = t; else delete map[k]
+    }
+  } else {
+    const id = String(body.char_id || '').trim()
+    if (!id) throw new Error('缺少角色 ID')
+    const t = String(body.extra == null ? '' : body.extra).trim()
+    if (t) map[id] = t; else delete map[id]
+  }
+  writeCharExtras(dir, map)
+  res.json({ ok: true, extras: map })
 }))
 
 app.get('/api/character_image', wrap((req, res) => {
