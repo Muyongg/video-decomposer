@@ -521,6 +521,20 @@ function shortPersonName(name) {
   return pick.length > 10 ? pick.slice(0, 10) : pick
 }
 
+// 人物称呼表：人物表里的名字常带描述性前缀（「中年男子（老二/李阳）」），
+// 模型照着前缀写，就会把主体写成「西装男子」「斗篷女子」这种没有姓名的代称。
+// 这里统一给出「干净姓名 + 原名 + 外观」，分镜提示词只许用干净姓名。
+function buildCastList(result) {
+  return (Array.isArray(result?.characters) ? result.characters : [])
+    .map((c) => {
+      const full = String(c.name || c.char_id || '').trim()
+      const short = shortPersonName(full) || full
+      const look = [c.appearance, c.clothing].filter(Boolean).join('，')
+      return { short, full, look }
+    })
+    .filter((x) => x.short)
+}
+
 function applyDialogue(shots, lines) {
   if (!Array.isArray(lines) || !lines.length) return
   const bucket = new Map() // seg_no -> [{ speaker, text }]
@@ -2093,14 +2107,26 @@ function parseModelArray(raw) {
 
 // 分镜提示词 system：把分镜表转成可直接喂给 Seedance 的中文提示词
 function buildStoryboardSystem(result, segs, style, rule = 'basic') {
+  const cast = buildCastList(result)
+  // 人物设定里保留原名（分镜表、台词里用的是它），但上方另给一张「只写姓名」的称呼表，
+  // 否则模型会照着「中年男子（老二/李阳）」的前缀把主体写成「西装男子」这种代称。
   const chars = (Array.isArray(result.characters) ? result.characters : [])
     .map((c) => `${c.name || c.char_id}（${[c.appearance, c.clothing].filter(Boolean).join('，') || '以画面为准'}）`)
     .join('；') || '（无）'
+  const castList = cast
+    .map((c) => `- ${c.short}（人物表原名：${c.full}）｜外观：${c.look || '以画面为准'}`)
+    .join('\n') || '（无）'
   const scenes = (Array.isArray(result.scenes) ? result.scenes : [])
-    .map((s) => `${s.scene_id || ''} ${s.description || ''}${s.environment ? '，' + s.environment : ''}`)
+    // 场景描述往往很长，引用标记只需要「」里的短名，长描述只用来对齐画面
+    .map((s) => {
+      const desc = String(s.description || '').trim()
+      const short = desc.split(/[，,。；;、]/)[0].trim()
+      const tail = desc && short && desc !== short ? `（完整描述：${desc}）` : ''
+      return `「${short || desc || '未命名场景'}」${tail}${s.environment ? '｜' + s.environment : ''}`
+    })
     .join('；') || '（无）'
   const props = (Array.isArray(result.props) ? result.props : [])
-    .map((p) => `${p.name || ''}：${p.description || ''}`)
+    .map((p) => `「${p.name || ''}」：${p.description || ''}`)
     .join('；') || '（无）'
   // 从 dialogue_full 建「台词原文 → 说话人」映射，用于给分镜台词补上角色名
   const speakerMap = {}
@@ -2127,6 +2153,9 @@ ${String(result.plot_full || '').slice(0, 1200) || '（未提供）'}
 【人物设定】
 ${chars}
 
+【本片人物称呼 · action 与 audio 只能写左列姓名，不许换成代称】
+${castList}
+
 【场景设定】
 ${scenes}
 
@@ -2149,9 +2178,13 @@ ${doc || '（规范文件缺失，按此写：五字段分别是景别/机位/�
 【本片统一画面风格】
 ${style}
 
-【补充约定】
-- 若该镜没有可用的人物图/场景图参考，可在主体短名后加 8～15 字关键外观锚定（年龄段＋发型＋标志性服装或道具），仍不得整段复述设定。
-- 有参考图时只写本镜变化点，不复述长相、发型、服装。
+【补充约定 · 人物必须写名字】
+- action 里出现几个人，就写几个人的姓名，姓名严格用上方【本片人物称呼】左列那一个，不许自造、不许缩写、不许换称呼。
+- **严禁**用「西装男子」「斗篷女子」「短发微胖男子」「年轻男子」「老年男女」「二人」这类只有外貌没有姓名的说法指代人物——视频模型会当成另一个人，参考图也对不上号。同一镜有多人时必须逐人写名字，例如「李阳抬手把麦克风拉到嘴边，李国生背抵围墙，随行女子站在他侧后半步」。
+- 需要强调外观差异时姓名在前：写成「李阳（黑色丝绒西装）」，不要写成「穿黑色丝绒西装的男子」。
+- audio 里的说话人前缀同样只写姓名。
+- 有对应人物图参考时，姓名之后不再复述发型服装；没有参考图时，可在姓名后加 8～15 字关键外观锚定（年龄段＋发型＋标志性服装或道具）。
+- 输出前逐条自检：action 里出现的每个人是不是都带了姓名？没带就把代称换成【本片人物称呼】里的姓名。
 
 【输出格式 · 必须严格遵守】
 只返回 JSON 数组，不要代码块，不要任何解释文字。每一镜是一个对象，五个字段**分开返回**，不要自己拼换行：
@@ -2160,12 +2193,14 @@ ${style}
 
 字段说明：
 - frame：景别／机位角度／运镜，三段用全角「／」隔开，只写一个主运镜，写清起幅与落幅。
-- action：主体短名 + 本镜变化点，按「原有任务→触发→感知识别→判断→主导冲动＋反向力道→行动＋余波」编排，动作精确到肢体与表情并写全全身四层；情绪一律物理化，禁情绪词。
+- action：**人物姓名**（【本片人物称呼】左列的名字，一镜多人就逐个写名字）+ 本镜变化点，按「原有任务→触发→感知识别→判断→主导冲动＋反向力道→行动＋余波」编排，动作精确到肢体与表情并写全全身四层；情绪一律物理化，禁情绪词。
 - scene：光照落在皮肤上的分布 + 环境动态三到四项 + 前景中景背景空气四层。
 - style：全片统一风格词 + 反 CG 三锁，逐镜同一组文字；画幅由参数控制，不写进提示词。
-- audio：先写对白，再写环境音与动作音。对白必须逐字照搬分镜表里「台词」列的原文，按「角色：台词」写，一句一行用「｜」隔开，不要改写、不要润色、不要翻译；分镜表里该镜台词为「无」就不写对白。环境音与动作音放在对白之后，不要背景音乐（BGM）。**绝对不要写「字幕」「画外音文字」「屏幕文字」这类会烧进画面的内容**——台词是给人演的，不是给画面打字幕的。
-  示例：李国生：你给我的我早就还清了。｜年轻男子：那是我给你的最后一点孝心。｜环境音：铁门吱呀、风吹塑料布；动作音：皮鞋踩在水泥地上
-- **action 字段末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在 action 文本末尾加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
+- audio：先写对白，再写环境音与动作音。对白必须逐字照搬分镜表里「台词」列的原文，按「姓名：台词」写（姓名同上，只写名字不写「年轻男子」这类代称），一句一行用「｜」隔开，不要改写、不要润色、不要翻译；分镜表里该镜台词为「无」就不写对白。环境音与动作音放在对白之后，不要背景音乐（BGM）。**绝对不要写「字幕」「画外音文字」「屏幕文字」这类会烧进画面的内容**——台词是给人演的，不是给画面打字幕的。
+  示例：李阳：你给我的我早就还清了。｜李国生：那是我给你的最后一点孝心。｜环境音：铁门吱呀、风吹塑料布；动作音：皮鞋踩在水泥地上
+- **action 字段末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在 action 文本末尾加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]，三个类型只能写「角色」「场景」「道具」。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
+  - 标记里只写「[ref:类型:名称]」，**不要在里面写 @ 号**，也不要加其它说明；同一镜同一个名称只写一次。
+  - 名称一律照抄：【人物设定】里的姓名、【场景设定】里「」内的短名、【重要道具】里「」内的道具名。不许缩写、不许加 S01 这类编号、不许自己补描述。
 - 所有字段都是纯文本，不得含换行符；不得出现「镜号」「时长」等额外字段。
 - 五字段合计 280～450 字，六条必写内容全部覆盖。audio 里的对白是逐字照搬的，对白本身不计入这个字数上限。
 
@@ -2176,10 +2211,10 @@ ${style}
 
 写作要求：
 1. 为每一镜写一条中文提示词，只描述画面里发生什么，不写镜头分析、不写解释。
-2. 每条包含：主体（谁，外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
+2. 每条包含：主体（**写【本片人物称呼】里的姓名**，一镜多人就逐个写名字，严禁用「西装男子」「黑衣女子」这类无姓名代称；外貌与服装必须与人物设定完全一致）+ 具体动作与表情 + 环境与时间光线 + 镜头运动（推/拉/摇/移/跟/固定）+ 整体风格（${style}）。
 3. 每条 60～120 字，不要出现「第X镜」「分镜」「提示词」这类词，不要用分号罗列，写成连贯描述。
-4. 台词按「角色：台词」照搬分镜表原文，逐字不改写、不翻译；不要写「字幕」。分镜表该镜台词为「无」就不写台词，只描述画面动作和表情。
-5. **在提示词末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在提示词最后加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
+4. 台词按「姓名：台词」照搬分镜表原文（姓名只写名字，不写代称），逐字不改写、不翻译；不要写「字幕」。分镜表该镜台词为「无」就不写台词，只描述画面动作和表情。
+5. **在提示词末尾添加参考图引用标记**：如果该镜涉及角色/场景/道具，在提示词最后加上引用标记，格式为 [ref:角色:角色名]、[ref:场景:场景名]、[ref:道具:道具名]，标记里不要写 @ 号。例如：「林锋站在雨夜码头，手持手枪 [ref:角色:林锋] [ref:场景:雨夜码头] [ref:道具:手枪]」。
 6. 时长按台词量与动作量给 4～30 的整数秒；纯环境空镜给 4～5 秒；台词多的镜头给 8～15 秒。
 7. 同一角色在不同镜头中的外貌、发型、服装描述必须逐字一致，不能换说法。
 
@@ -2196,6 +2231,71 @@ const SB_FIELDS = [
   ['风格/画质', 'style', true],
   ['配音/音效', 'audio', true],
 ]
+
+// 引用标记清洗：模型有时把技能包里的 @素材语法混进来（[ref:角色:李阳 @李阳]、
+// [ref:随行女子]），前端按「[ref:类型:名称]」解析，混了 @ 或缺类型就匹配不到素材图。
+function refTypeIndex(result) {
+  const idx = new Map()
+  const put = (type, name) => {
+    const k = String(name || '').trim()
+    if (k && !idx.has(k)) idx.set(k, type)
+  }
+  for (const c of (Array.isArray(result?.characters) ? result.characters : [])) {
+    put('角色', c.name)
+    put('角色', c.char_id)
+    put('角色', shortPersonName(c.name || c.char_id))
+  }
+  for (const p of (Array.isArray(result?.props) ? result.props : [])) put('道具', p.name)
+  for (const s of (Array.isArray(result?.scenes) ? result.scenes : [])) {
+    put('场景', s.description)
+    // 场景短名（第一个逗号前）也登记，模型一般就写这个
+    put('场景', String(s.description || '').split(/[，,。；;、]/)[0].trim())
+  }
+  return idx
+}
+
+function normalizeRefTags(text, idx, alias) {
+  const seen = new Set()
+  return String(text ?? '')
+    .replace(/\[\s*ref\s*[:：]\s*([^\]]*?)\s*\]/gi, (all, body) => {
+      // 标记里常塞了「名称 @名称」或「名称 @名称+补充说明」，先按空白切词再去重
+      const toks = String(body).replace(/@+/g, ' ').split(/\s+/).map((x) => x.trim()).filter(Boolean)
+      if (!toks.length) return ''
+      let type = ''
+      let rest = toks
+      const m = toks[0].match(/^(角色|场景|道具)\s*[:：]?\s*(.*)$/)
+      if (m) {
+        type = m[1]
+        rest = [m[2], ...toks.slice(1)].filter(Boolean)
+      }
+      // 「李阳 李阳」「门口 门口，旁有金属入户门」这种重复只留第一次出现的那个
+      const uniq = []
+      for (const t of rest) {
+        if (!uniq.some((u) => u === t || u.startsWith(t) || t.startsWith(u))) uniq.push(t)
+      }
+      let name = uniq.join(' ').replace(/^[「『\[(（]+|[」』\])）]+$/g, '').trim()
+      if (!name) return ''
+      // 模型爱加编号：「S01 独栋住宅庭院入口」→ 去掉编号再对齐
+      name = name.replace(/^[A-Za-z]{1,3}\s?\d{1,3}\s*[·:：、-]?\s*/, '').trim() || name
+      // 人物表原名（李国生（老年父亲））换成简称，和素材名对得上
+      if (alias?.has(name)) name = alias.get(name)
+      // 名称对不上素材库时，取能作为前缀的最短素材名（多出来的补充说明是模型自己加的）
+      if (!idx.has(name)) {
+        const pref = [...idx.keys()]
+          .filter((k) => k.length >= 2 && (name.startsWith(k) || k.startsWith(name) && name.length >= 2))
+          .sort((a, b) => a.length - b.length)
+        if (pref.length) name = pref[0]
+      }
+      // 对不上任何素材/人物的名称不往外留（留着也只是给提示词添乱）
+      if (!idx.has(name)) return ''
+      if (seen.has(name)) return ''
+      seen.add(name)
+      // 对用户和视频模型都按「@名称」呈现：前端会显示成蓝色引用并据此挑参考图
+      return ` @${name}`
+    })
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
 
 function composeStoryboardPrompt(hit) {
   const hasField = SB_FIELDS.some(([, k]) => String(hit?.[k] ?? '').trim())
@@ -2219,6 +2319,92 @@ function mergeStoryboardPrompts(segs, arr) {
       prompt: composeStoryboardPrompt(hit),
     }
   })
+}
+
+// audio 里的说话人前缀模型常写成「年轻男子：」，分镜表里其实已经有姓名。
+// 台词原文能对上时直接把前缀改回姓名，这一步不需要再问模型。
+function fixAudioSpeakers(audio, dialogue) {
+  let out = String(audio || '')
+  if (!out || !dialogue) return out
+  for (const part of String(dialogue).split(/[；;]/)) {
+    const m = part.match(/^([^：:]{1,24})[：:](.+)$/)
+    if (!m) continue
+    const name = shortPersonName(m[1])
+    const text = m[2].trim()
+    if (!name || !text) continue
+    if (out.includes(`${name}：${text}`)) continue
+    const esc = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // 只在「｜姓名：台词」的位置替换，别误伤环境音/动作音
+    const re = new RegExp(`(^|[｜|\\s])([^｜|\\s：:]{1,16})[：:](${esc})`, 'g')
+    out = out.replace(re, (all, pre, who, t) => `${pre}${name}：${t}`)
+  }
+  return out
+}
+
+// 规则写清楚了模型偶尔还是只写「西装男子」「斗篷女子」：这里做一次定点返修，
+// 只把主体里的代称换成姓名，其它文字一字不动。没有违例就完全不发请求。
+async function repairActionNames(result, parts, cfg) {
+  const cast = buildCastList(result)
+  const names = cast.map((c) => c.short)
+  if (!names.length) return { parts, usage: null }
+  // 标记里可能写人物表原名（「李国生（老年父亲）」），正文写的是简称，两边都算命中
+  const alias = new Map(cast.map((c) => [c.full, c.short]))
+  const hitName = (n, body) => body.includes(n) || body.includes(alias.get(n) || n)
+  // 五字段模式改 action；老的单段 prompt 模式必须写回 prompt，否则会被当成五字段渲染
+  const fieldOf = (p) => (String(p.action ?? '').trim() ? 'action' : 'prompt')
+  // 姓名必须出现在正文里；末尾的 [ref:…] 标记里本来就有角色名，不能算数。
+  // 有角色标记时按标记逐个核对（一镜多人都得写名字），没有标记就要求至少出现一个姓名。
+  const bad = parts.filter((p) => {
+    const raw = String(p[fieldOf(p)] || '')
+    const body = raw.replace(/\[ref:[^\]]*\]/g, '')
+    if (!body.trim()) return false
+    const tagged = [...raw.matchAll(/\[ref:\s*角色\s*[:：]\s*([^\]]+?)\s*\]/g)]
+      .map((m) => m[1].replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+    if (tagged.length) return tagged.some((n) => !hitName(n, body))
+    return !names.some((n) => hitName(n, body))
+  })
+  if (!bad.length) return { parts, usage: null }
+
+  const castList = cast.map((c) => `- ${c.short}｜外观：${c.look || '以画面为准'}`).join('\n')
+  const system = `你是分镜提示词校对员。下面每条里的人物只用外貌代称（「西装男子」「斗篷女子」「短发微胖男子」「年轻男子」「二人」等）指代，没有写姓名，视频模型会把它们当成另外的人。
+
+任务：只把这些代称换成【本片人物称呼】里对应的人名，其余文字**一字不改**（顺序、动作、表情、光影、字数、末尾的 [ref:...] 标记全部保留）。不确定是谁时，按外观描述对应最接近的那一个。同一镜多人时逐个写名字。
+
+【本片人物称呼】
+${castList}
+
+只返回 JSON 数组，不要代码块、不要解释：
+[{"seg_no":1,"text":"改好后的整段文字"}]
+
+每条都要返回，text 必须是完整的、能直接替换原字段的整段文字。
+
+【待校对】
+${bad.map((p) => `${p.seg_no}. ${String(p[fieldOf(p)] || '')}`).join('\n')}`
+
+  try {
+    const out = await aiChat({
+      baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
+      system, maxTokens: 6144,
+    })
+    const arr = parseModelArray(out.text)
+    const map = new Map(arr.map((x) => [Number(x?.seg_no), String(x?.text || x?.action || '').trim()]))
+    const hit = bad.filter((p) => map.get(Number(p.seg_no))).length
+    console.log(`[storyboard] 主体缺姓名返修 ${bad.length} 镜，命中 ${hit} 镜`)
+    return {
+      parts: parts.map((p) => {
+        const fixed = map.get(Number(p.seg_no))
+        if (!fixed) return p
+        const k = fieldOf(p)
+        // 五字段模式下如果模型把标记塞进了别的地方，只认 action/prompt 这一个字段
+        return k === 'action' ? { ...p, action: fixed } : { ...p, prompt: fixed }
+      }),
+      usage: out.usage,
+    }
+  } catch (e) {
+    console.warn('[storyboard] 主体姓名返修失败，保留原文：' + e.message)
+    return { parts, usage: null }
+  }
 }
 
 app.get('/api/storyboard_prompts', wrap((req, res) => {
@@ -2270,7 +2456,32 @@ async function runStoryboardPrompts(dir, p, stage = () => {}) {
     parts.push(...parseModelArray(out.text))
   })
 
-  const next = mergeStoryboardPrompts(target, parts)
+  // 主体里只写代称（西装男子/斗篷女子）的镜头，定点返修成姓名。
+  // 必须在清洗引用标记之前做：返修要按标记里出现的角色名逐个人核对。
+  const fixed = await repairActionNames(result, parts, p.cfg)
+  if (fixed.usage) {
+    recordUsage(dir, { ...fixed.usage, label: '分镜提示词（主体姓名返修）' })
+    usage.inputTokens += fixed.usage.inputTokens || 0
+    usage.outputTokens += fixed.usage.outputTokens || 0
+    usage.cost = +(usage.cost + (fixed.usage.cost || 0)).toFixed(4)
+  }
+
+  // 引用标记统一成「@名称」（去掉标记里的 @、编号、重复），配音说话人改回姓名
+  const idx = refTypeIndex(result)
+  const alias = new Map(buildCastList(result).map((c) => [c.full, c.short]))
+  const segByNo = new Map(target.map((s) => [Number(s.seg_no), s]))
+  for (const hit of fixed.parts) {
+    for (const k of ['frame', 'action', 'scene', 'style', 'audio', 'prompt']) {
+      if (typeof hit?.[k] === 'string') hit[k] = normalizeRefTags(hit[k], idx, alias)
+    }
+    const s = segByNo.get(Number(hit?.seg_no))
+    if (s?.dialogue) {
+      if (typeof hit.audio === 'string') hit.audio = fixAudioSpeakers(hit.audio, s.dialogue)
+      else if (typeof hit.prompt === 'string') hit.prompt = fixAudioSpeakers(hit.prompt, s.dialogue)
+    }
+  }
+
+  const next = mergeStoryboardPrompts(target, fixed.parts)
 
   // 单镜重生成：与已有结果合并，不动其他镜头
   const prev = readSbPrompts(dir).items
