@@ -339,7 +339,7 @@ export default function App() {
   // 第 4 步：分镜提示词
   const [sbItems, setSbItems] = useState([])
   const [sbStyle, setSbStyle] = useState('写实电影感，浅景深，自然光')
-  const [sbRule, setSbRule] = useState('basic')
+  const [sbRule, setSbRule] = useState('seedance25')
   const [sbBusy, setSbBusy] = useState(false)
   const [sbBusyId, setSbBusyId] = useState(0)
   const [sbState, setSbState] = useState({ msg: '', kind: '' })

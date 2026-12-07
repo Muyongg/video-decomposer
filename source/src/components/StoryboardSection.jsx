@@ -118,7 +118,7 @@ export default function StoryboardSection({
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         把第 1 步拆出的分镜表，逐镜改写成能直接执行的文字分镜脚本。
         {rule === 'seedance25'
-          ? '当前「文字分镜脚本」档每镜固定五段：景别/机位/镜头、主体/动作、场景/光影、风格/画质、配音/音效，合计 280～450 字；主体用短名、只写画面、只生成音效不要背景音乐，台词逐字照搬不改。'
+          ? '当前「导演脚本」档按 Seedance 2.5 终极导演规范逐镜写：五段固定字段（景别/机位/镜头、主体/动作、场景/光影、风格/画质、配音/音效），合计 280～450 字；先触发再反应、情绪物理化、主体只写短名、台词逐字照搬、只出音效不出配乐。'
           : '当前「标准」档每镜 60～120 字的一段连续描述，速度快、省 token，适合先看整体节奏。'}
         生成后可以逐条改，改完记得保存。
       </Typography>
@@ -158,7 +158,7 @@ export default function StoryboardSection({
                     },
                   }}>
                   <ToggleButton value="basic">标准</ToggleButton>
-                  <ToggleButton value="seedance25">分镜脚本</ToggleButton>
+                  <ToggleButton value="seedance25">导演脚本</ToggleButton>
                 </ToggleButtonGroup>
               </Box>
               <Box className="sb-group" sx={{ flex: 1, minWidth: 200 }}>
