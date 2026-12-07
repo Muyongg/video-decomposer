@@ -233,6 +233,162 @@ function pickFps(duration) {
   return Math.min(1, Math.max(0.05, +(120 / d).toFixed(3)))
 }
 
+// ---------- 台词提取：把音轨单独送进「能听声音」的模型转写 ----------
+// 方舟的视频预处理只按 fps 抽帧，音轨默认丢弃；文档写明 video.model 必须指定为支持音频理解的模型，平台才会处理音频。
+// 所以拆解模型（视觉）根本听不到台词，dialogue 字段只能靠看嘴型猜。这里另走一路：抽音轨 → 全模态模型转写 → 按时间对齐回分镜。
+const AUDIO_MODELS = ['doubao-seed-2-0-lite-260428', 'doubao-seed-2-1-lite-260915', 'doubao-seed-2-0-mini-260428']
+const ASR_VERSION = 1
+
+const ASR_PROMPT = (chars) => `把这段音频里所有人声逐句转写成文字，供分镜核对台词。只输出 JSON 数组，不要代码块和解释。
+
+元素结构：{"start": 起始秒（数字，保留两位小数）, "end": 结束秒, "speaker": 说话人, "text": 台词原文}
+
+要求：
+- 逐字转写，保留口语、语气词、口音用字，不要润色、不要改写、不要省略。
+- 一句一条，按时间顺序排；句子之间有明显停顿时就断开。
+- speaker：${chars ? `已知人物有「${chars}」。能从声音特征与上下文判断是谁，就写人物名；判断不了就用「男声A」「女声B」这类代称，不要瞎猜。` : '判断不了就用「男声A」「女声B」这类代称。'}
+- 听不清的片段用「（听不清）」占位，不要编造。
+- 整段没有人声就返回 []。`
+
+// 视频里到底有没有音轨（纯静音画面走 ASR 只会白烧钱）
+async function hasAudioStream(file) {
+  const info = await runFfmpeg(['-i', file])
+  return /Stream #\d+:\d+(?:\[[^\]]*\])?.*: Audio:/.test(info)
+}
+
+// 抽一条单声道 16k mp3：体积小、识别率够，方舟音频理解直接认
+async function extractAudio(dir, videoPath, videoName) {
+  const outDir = path.join(dir, 'audio')
+  fs.mkdirSync(outDir, { recursive: true })
+  const out = path.join(outDir, `${path.parse(videoName).name}.mp3`)
+  if (fs.existsSync(out) && fs.statSync(out).size > 1024) return out
+  await runFfmpeg(['-y', '-i', videoPath, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '48k', out])
+  return fs.existsSync(out) && fs.statSync(out).size > 1024 ? out : ''
+}
+
+async function uploadAudioFile(cfg, audioPath) {
+  const form = new FormData()
+  form.append('purpose', 'user_data')
+  form.append('file', new Blob([fs.readFileSync(audioPath)], { type: 'audio/mpeg' }), path.basename(audioPath))
+  let res
+  try {
+    res = await fetch(`${cfg.baseUrl}/files`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.apiKey}` }, body: form })
+  } catch (e) { throw netError(e, '音频上传接口') }
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error?.message || `音频上传失败（HTTP ${res.status}）`)
+  const fileId = data?.id
+  if (!fileId) throw new Error('音频上传后未返回 file_id')
+  for (let i = 0; i < 80; i++) {
+    const st = await fileStatus(cfg, fileId)
+    if (st === 'active') return fileId
+    if (st === 'failed') throw new Error('平台预处理音频失败')
+    await new Promise((r) => setTimeout(r, 1200))
+  }
+  throw new Error('音频预处理超时')
+}
+
+// 从模型回复里挖出 JSON 数组；时间戳可能是字符串，统一转数字
+function parseAsrLines(raw) {
+  const text = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  const s = text.indexOf('['), e = text.lastIndexOf(']')
+  if (s < 0 || e < s) return []
+  let arr
+  try { arr = JSON.parse(text.slice(s, e + 1)) } catch { return [] }
+  if (!Array.isArray(arr)) return []
+  return arr.map((it) => ({
+    start: Number(it?.start) || 0,
+    end: Number(it?.end) || 0,
+    speaker: String(it?.speaker || '').trim(),
+    text: String(it?.text || '').trim(),
+  })).filter((l) => l.text && !/^[（(]?无[)）]?$/.test(l.text)).sort((a, b) => a.start - b.start)
+}
+
+async function transcribeDialogue(dir, cfg, videoPath, videoName, characters) {
+  const cacheFile = path.join(dir, 'audio', `${path.parse(videoName).name}.asr.json`)
+  const cached = (() => {
+    try { return JSON.parse(fs.readFileSync(cacheFile, 'utf8')) } catch { return null }
+  })()
+  if (cached && cached.version === ASR_VERSION && Array.isArray(cached.lines)) {
+    return { lines: cached.lines, note: String(cached.note || '') }
+  }
+
+  if (!(await hasAudioStream(videoPath))) {
+    return { lines: [], note: '这段视频没有音轨，台词无从提取' }
+  }
+  const audioPath = await extractAudio(dir, videoPath, videoName)
+  if (!audioPath) return { lines: [], note: '音轨抽取失败，台词未提取' }
+
+  const fileId = await uploadAudioFile(cfg, audioPath)
+  const names = (Array.isArray(characters) ? characters : [])
+    .map((c) => String(c?.name || '').trim()).filter(Boolean).slice(0, 12).join('、')
+  const prompt = ASR_PROMPT(names)
+
+  let lastErr = ''
+  for (const model of AUDIO_MODELS) {
+    let res
+    try {
+      res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: [
+            { type: 'input_audio', input_audio: { file_id: fileId } },
+            { type: 'text', text: prompt },
+          ] }],
+          max_tokens: 8192,
+        }),
+        signal: AbortSignal.timeout(600000),
+      })
+    } catch (e) {
+      lastErr = netError(e, '音频转写接口').message
+      continue
+    }
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      lastErr = data?.error?.message || `音频转写失败（HTTP ${res.status}）`
+      continue
+    }
+    const lines = parseAsrLines(data?.choices?.[0]?.message?.content)
+    const u = data?.usage || {}
+    recordUsage(dir, {
+      type: 'chat', model,
+      inputTokens: Number(u.prompt_tokens) || 0,
+      outputTokens: Number(u.completion_tokens) || 0,
+      cost: 0, label: '台词提取（音频转写）',
+    })
+    const note = lines.length ? '' : '音频里没识别到人声'
+    try {
+      fs.writeFileSync(cacheFile, JSON.stringify({ version: ASR_VERSION, model, lines, note }, null, 2), 'utf8')
+    } catch { /* ignore */ }
+    return { lines, note }
+  }
+  return { lines: [], note: `台词提取失败：${lastErr || '当前账号没有可用的音频理解模型'}` }
+}
+
+// 把转写结果按时间落回各镜：一句台词归到它中点所在的那一镜
+function applyDialogue(shots, lines) {
+  if (!Array.isArray(lines) || !lines.length) return
+  for (const s of shots) {
+    const start = Number(s.start) || 0
+    const end = Number(s.end) || start
+    const inside = lines.filter((l) => {
+      const mid = (l.start + Math.max(l.end, l.start)) / 2
+      return mid >= start - 0.35 && mid <= end + 0.35
+    })
+    if (!inside.length) continue
+    const parts = []
+    for (const l of inside) {
+      const who = l.speaker && !/^spk\d+$/i.test(l.speaker) ? `${l.speaker}：` : ''
+      // 一句话太长就按句号/问号/叹号拆开，分镜表读起来不至于糊成一片
+      const sentences = String(l.text).split(/(?<=[。！？!?])/).map((x) => x.trim()).filter(Boolean)
+      if (sentences.length > 1 && !who) parts.push(...sentences)
+      else parts.push(who + sentences.join(''))
+    }
+    s.dialogue = parts.join('；')
+  }
+}
+
 // 按模型给的时间点取该镜头的代表画面，供场景参考图和分镜首帧使用
 async function grabFrameAt(videoPath, outFile, atSec) {
   const t = Math.max(0, Number(atSec) || 0)
@@ -672,6 +828,21 @@ function splitLongShots(shots) {
   return out.map((s, i) => ({ ...s, seg_no: i + 1 }))
 }
 
+// 逐镜文字抄本（模型没自带 text_report 时用它，台词补完后再重建一次）
+function buildShotReport(shots) {
+  return (Array.isArray(shots) ? shots : []).map((s) => [
+    `【镜头 ${s.seg_no}｜${s.time_range}｜${s.shot_size || '景别未标'}】`,
+    s.camera && `机位：${s.camera}`,
+    s.movement && `运镜：${s.movement}`,
+    s.scene && `场景：${s.scene}`,
+    s.blocking && `站位：${s.blocking}`,
+    s.action && `动作：${s.action}`,
+    s.dialogue && `台词：${s.dialogue}`,
+    s.lighting && `光影：${s.lighting}`,
+    s.plot && `剧情：${s.plot}`,
+  ].filter(Boolean).join('\n')).join('\n\n')
+}
+
 // 把模型输出整理成下游一直在用的结构：storyboard 逐镜一条，附机位/运镜/站位/动作
 function normalizeAnalysis(parsed, duration) {
   const raw = Array.isArray(parsed?.shots) ? parsed.shots
@@ -713,19 +884,10 @@ function normalizeAnalysis(parsed, duration) {
   // 超 30 秒的镜头按上限切分，保证每镜都在 Seedance 单条时长范围内
   const shots = splitLongShots(orderedRaw)
 
-  const report = String(parsed?.text_report || '').trim() || shots.map((s) => [
-    `【镜头 ${s.seg_no}｜${s.time_range}｜${s.shot_size || '景别未标'}】`,
-    s.camera && `机位：${s.camera}`,
-    s.movement && `运镜：${s.movement}`,
-    s.scene && `场景：${s.scene}`,
-    s.blocking && `站位：${s.blocking}`,
-    s.action && `动作：${s.action}`,
-    s.dialogue && `台词：${s.dialogue}`,
-    s.lighting && `光影：${s.lighting}`,
-    s.plot && `剧情：${s.plot}`,
-  ].filter(Boolean).join('\n')).join('\n\n')
+  const autoReport = buildShotReport(shots)
+  const report = String(parsed?.text_report || '').trim() || autoReport
 
-  return { ...parsed, storyboard: shots, shots, text_report: report }
+  return { ...parsed, storyboard: shots, shots, text_report: report, _reportIsAuto: !String(parsed?.text_report || '').trim() }
 }
 
 async function runDecompose(dir, p, stage) {
@@ -749,6 +911,26 @@ async function runDecompose(dir, p, stage) {
   const usage = out.usage
   const result = normalizeAnalysis(parseModelJson(out.text), duration)
   const shots = result.storyboard
+
+  // 台词补齐：视频理解模型只拿到抽帧、听不到声音，台词基本是空的。
+  // 这里单走一路音频转写，按时间落回每一镜；失败不阻断拆解，只记原因。
+  let dialogueNote = ''
+  try {
+    stage('asr')
+    const asr = await transcribeDialogue(dir, { baseUrl, apiKey }, videoPath, videoName, result.characters)
+    if (asr.lines.length) {
+      applyDialogue(shots, asr.lines)
+      if (result._reportIsAuto) result.text_report = buildShotReport(shots)
+      result.dialogue_full = asr.lines
+        .map((l) => `${mmss(l.start)} ${l.speaker && !/^spk\d+$/i.test(l.speaker) ? l.speaker : '旁白'}：${l.text}`)
+        .join('\n')
+    }
+    dialogueNote = asr.note || ''
+  } catch (e) {
+    dialogueNote = `台词提取失败：${e?.message || e}`
+  }
+  delete result._reportIsAuto
+  if (dialogueNote) result.dialogue_note = dialogueNote
 
   // 按每镜的起点回原片取代表画面，供场景参考图与分镜首帧使用（不再是均匀抽帧）
   stage('frames')

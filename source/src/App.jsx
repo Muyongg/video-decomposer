@@ -233,6 +233,7 @@ const STAGE_LABEL = {
   uploading: '正在把原片上传到模型平台',
   preprocess: '平台正在预处理视频（摘帧、建立时间轴）',
   analyzing: 'AI 正在逐镜解析：动作 / 台词 / 机位 / 站位',
+  asr: '正在听音轨，逐句转写人物台词',
   frames: '正在按镜头回原片取代表画面',
   saving: '正在整理解析结果',
 }
