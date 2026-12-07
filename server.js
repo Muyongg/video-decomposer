@@ -335,7 +335,7 @@ function netError(e, what = '模型接口') {
   const isTimeout = ['ETIMEDOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ABORT_ERR'].includes(code)
     || ['TimeoutError', 'AbortError'].includes(name)
   if (isTimeout) {
-    return new Error(`${what}响应超时（请求已发出但很久没回，通常是因为这一次让模型生成的内容太长）。任务已拆小分批处理，请重新点一次；若仍超时，检查网络或换更快的模型`)
+    return new Error(`${what}响应超时（已走流式请求，但整体仍未在时限内完成，通常是这一批内容太长或模型太慢）。请缩短这一批的分镜数量或换更快的模型重试`)
   }
   const tail = code === 'ECONNREFUSED' ? '（目标端口拒绝连接）'
     : code === 'ENOTFOUND' ? '（域名解析不到）'
@@ -352,23 +352,70 @@ async function aiChat({ baseUrl, apiKey, model, system, images = [], videoFileId
   for (const b64 of images) {
     content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } })
   }
-  let res
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: [{ role: 'user', content }], temperature: 0.3, max_tokens: maxTokens }),
-      // 输出长、推理慢的任务（拆解/分镜）需要更宽裕的超时，避免被默认 300s 掐成 UND_ERR_HEADERS_TIMEOUT
-      signal: AbortSignal.timeout(timeout),
-    })
-  } catch (e) {
-    throw netError(e, '模型接口')
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+  const payload = (stream) => {
+    const b = { model, messages: [{ role: 'user', content }], temperature: 0.3, max_tokens: maxTokens }
+    if (stream) { b.stream = true; b.stream_options = { include_usage: true } }
+    return JSON.stringify(b)
   }
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data?.error?.message || data?.message || `AI 接口返回 ${res.status}`)
-  const text = data?.choices?.[0]?.message?.content
-  if (typeof text !== 'string') throw new Error('AI 接口未返回文本内容')
-  const u = data?.usage || {}
+  const ask = async (stream) => {
+    try {
+      return await fetch(url, {
+        method: 'POST', headers, body: payload(stream),
+        signal: AbortSignal.timeout(timeout),
+      })
+    } catch (e) { throw netError(e, '模型接口') }
+  }
+
+  // 默认走流式：长输出时响应头立刻返回，不会像非流式那样等整段生成完才给头，
+  // 因此不会被 undici 默认 300s 的 headersTimeout 掐断（这也是一直“响应超时”的根因）
+  let res = await ask(true)
+  if (!res.ok) {
+    // 个别兼容层不认 stream 参数：退回非流式再试一次
+    const first = await res.json().catch(() => ({}))
+    if (![400, 404, 422, 500, 501].includes(res.status)) {
+      throw new Error(first?.error?.message || first?.message || `AI 接口返回 ${res.status}`)
+    }
+    res = await ask(false)
+    if (!res.ok) {
+      const second = await res.json().catch(() => ({}))
+      throw new Error(second?.error?.message || second?.message || first?.error?.message || `AI 接口返回 ${res.status}`)
+    }
+  }
+
+  let text = ''
+  let usage = {}
+  const ctype = String(res.headers.get('content-type') || '')
+  if (res.body && !/application\/json/i.test(ctype)) {
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buf = ''
+    for (;;) {
+      let chunk
+      try { chunk = await reader.read() } catch (e) { throw netError(e, '模型接口') }
+      if (chunk.done) break
+      buf += decoder.decode(chunk.value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() || ''
+      for (const raw of lines) {
+        const line = raw.trim()
+        if (!line.startsWith('data:')) continue
+        const s = line.slice(5).trim()
+        if (!s || s === '[DONE]') continue
+        let j
+        try { j = JSON.parse(s) } catch { continue }
+        if (j?.usage) usage = j.usage
+        const delta = j?.choices?.[0]?.delta
+        if (delta?.content) text += delta.content
+      }
+    }
+  } else {
+    const data = await res.json().catch(() => ({}))
+    text = data?.choices?.[0]?.message?.content || ''
+    usage = data?.usage || {}
+  }
+  if (typeof text !== 'string' || !text.trim()) throw new Error('AI 接口未返回文本内容')
+  const u = usage || {}
   const tin = Number(u.prompt_tokens) || 0
   const tout = Number(u.completion_tokens) || 0
   const price = priceOf(model)
@@ -1955,8 +2002,9 @@ function fitVideoParams(caps, { resolution, duration, refCount }) {
   return { res, dur, count, notes }
 }
 
-// 按降级阶梯构造 content：带标注多图 → 多图无标注 → 单图 → 纯文字
-function buildContent(prompt, refs, mode = 'labeled') {
+// 构造 content：方舟要求 content 里最多只能有一条 text，
+// 所以参考图标注必须全部并入这一条 text，不能每张图再追加一条 text（否则报 at most one text content）
+function buildContent(prompt, refs, mode = 'multi') {
   const content = []
   if (!refs.length || mode === 'text') {
     content.push({ type: 'text', text: prompt })
@@ -1967,13 +2015,10 @@ function buildContent(prompt, refs, mode = 'labeled') {
   const rules = refConstraint(use)
   const head = `【参考图对照】${legend}${rules.length ? '\n【一致性要求】' + rules.join('；') : ''}\n\n【镜头要求】\n${prompt}`
   content.push({ type: 'text', text: head })
-  use.forEach((r, i) => {
-    if (mode === 'labeled') {
-      content.push({ type: 'text', text: `参考图${i + 1}：${r.role || '参考'}「${r.name || '未命名'}」` })
-    }
+  for (const r of use) {
     // 方舟全模态参考图要求 role 位于 content 元素顶层，缺少该字段会被拒收
     content.push({ type: 'image_url', image_url: { url: r.uri }, role: 'reference_image' })
-  })
+  }
   return content
 }
 
@@ -1988,9 +2033,9 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     watermark: !!watermark,
     generate_audio: false,
   }
-  // 只对带标注格式尝试一次降级到无标注多图/单图；绝不静默退化成纯文字，避免用户误以为参考图已生效
+  // 参考图只按「多图 → 单图」降级；绝不静默退化成纯文字，避免用户误以为参考图已生效
   const ladder = refs.length
-    ? ['labeled', ...(refs.length > 1 ? ['plain', 'single'] : ['single'])]
+    ? (refs.length > 1 ? ['multi', 'single'] : ['single'])
     : ['text']
   let lastErr = ''
   for (let i = 0; i < ladder.length; i++) {
@@ -2007,10 +2052,9 @@ async function createVideoTask(cfg, { prompt, refs = [], ratio, duration, resolu
     if (resp.ok && data?.id) {
       // 本来就没选参考图时，纯文字是用户的选择，不算降级
       const degraded = !refs.length ? ''
-        : mode === 'labeled' ? ''
-          : mode === 'plain' ? 'nolabel'
-            : mode === 'single' ? (refs.length > 1 ? 'single' : '')
-              : 'text'
+        : mode === 'multi' ? ''
+          : mode === 'single' ? (refs.length > 1 ? 'single' : '')
+            : 'text'
       return { taskId: data.id, degraded, mode, refUsed: mode === 'text' ? 0 : mode === 'single' ? 1 : refs.length }
     }
     lastErr = data?.error?.message || data?.message || `视频接口返回 ${resp.status}`
