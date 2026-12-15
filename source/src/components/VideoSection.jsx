@@ -230,8 +230,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 
   return (
     <Box className="fade-up" sx={{
-      border: '1px solid', borderColor: ok ? '#bbf7d0' : failed ? '#fecaca' : '#e6ebf2',
-      borderRadius: 2.5, overflow: 'hidden', bgcolor: '#fff',
+      border: '1px solid', borderColor: ok ? 'var(--success-line)' : failed ? 'var(--error-line)' : 'var(--line)',
+      borderRadius: 2.5, overflow: 'hidden', bgcolor: 'var(--surface)',
       animationDelay: `${Math.min(index, 8) * 40}ms`,
       display: 'flex', flexDirection: { xs: 'column', sm: 'row' },
     }}>
@@ -244,9 +244,9 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           <Box component="video" src={videoUrl} controls playsInline preload="metadata"
             sx={{ width: '100%', height: '100%', display: 'block', maxHeight: 220, objectFit: 'contain', bgcolor: '#000' }} />
         ) : (
-          <Box sx={{ textAlign: 'center', color: '#475569', py: 3 }}>
+          <Box sx={{ textAlign: 'center', color: 'var(--muted)', py: 3 }}>
             <MovieIcon sx={{ fontSize: 34, opacity: 0.55 }} className={running ? 'pulse-soft' : ''} />
-            <Typography sx={{ fontSize: 11.5, mt: 0.75, color: '#64748b' }}>
+            <Typography sx={{ fontSize: 11.5, mt: 0.75, color: 'var(--muted)' }}>
               {running ? '正在生成…' : failed ? '这一条没成' : '还没有视频'}
             </Typography>
           </Box>
@@ -278,9 +278,9 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         {running && <LinearProgress className="busy-strip" sx={{ borderRadius: 2, height: 3 }} />}
 
         {Array.isArray(job?.notes) && job.notes.length > 0 && (
-          <Box sx={{ bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 1, px: 1, py: 0.6 }}>
+          <Box sx={{ bgcolor: 'var(--surface-soft)', border: '1px solid var(--line)', borderRadius: 1, px: 1, py: 0.6 }}>
             {job.notes.map((n, i) => (
-              <Typography key={i} sx={{ fontSize: 11, color: '#64748b', lineHeight: 1.6 }}>· {n}</Typography>
+              <Typography key={i} sx={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.6 }}>· {n}</Typography>
             ))}
           </Box>
         )}
@@ -292,12 +292,12 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               <Select multiple size="small" value={chosen} disabled={running || mine}
                 onChange={(e) => onPickRefs(seg, e.target.value)}
                 renderValue={(sel) => (sel.length ? `已选 ${sel.length} 张` : '不用（纯文字生成）')}
-                sx={{ fontSize: 12, minWidth: 152, maxWidth: 210, bgcolor: '#fff' }}>
+                sx={{ fontSize: 12, minWidth: 152, maxWidth: 210, bgcolor: 'var(--surface)' }}>
                 {REF_GROUPS.map(({ kind, title }) => {
                   const group = refs.filter((r) => (r.kind || '场景') === kind)
                   if (!group.length) return null
                   return [
-                    <ListSubheader key={`h-${kind}`} sx={{ fontSize: 11, lineHeight: '26px', color: '#94a3b8' }}>{title}</ListSubheader>,
+                    <ListSubheader key={`h-${kind}`} sx={{ fontSize: 11, lineHeight: '26px', color: 'var(--muted)' }}>{title}</ListSubheader>,
                     ...group.map((r) => (
                       <MenuItem key={r.path} value={r.path} sx={{ fontSize: 12, gap: 0.5, position: 'relative' }}>
                         <Checkbox size="small" checked={chosen.includes(r.path)} sx={{ p: 0.25, mr: 0.5 }} />
@@ -307,7 +307,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                           title={<Box component="img" src={assetImageUrl(r.path)} alt={r.name || '参考'} sx={{ width: 160, height: 120, objectFit: 'cover', borderRadius: 1, display: 'block' }} />}
                           placement="right"
                           arrow
-                          componentsProps={{ tooltip: { sx: { p: 0.5, bgcolor: '#fff', border: '1px solid #e2e8f0' } } }}
+                          componentsProps={{ tooltip: { sx: { p: 0.5, bgcolor: 'var(--surface)', border: '1px solid var(--line)' } } }}
                         >
                           <Box sx={{ ml: 'auto', width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'help', opacity: 0.5, '&:hover': { opacity: 1 } }}>
                             <span style={{ fontSize: 14 }}>👁</span>
@@ -355,8 +355,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         )}
 
         {Array.isArray(job?.refs) && job.refs.length > 0 && (
-          <Box sx={{ border: '1px solid #eef2f7', borderRadius: 1.5, bgcolor: '#fafcff', px: 1, py: 0.75 }}>
-            <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 0.5 }}>
+          <Box sx={{ border: '1px solid #eef2f7', borderRadius: 1.5, bgcolor: 'var(--surface-soft)', px: 1, py: 0.75 }}>
+            <Typography sx={{ fontSize: 11, color: 'var(--muted)', mb: 0.5 }}>
               本次生成实际参考（{job.refs.length} 张，点图看大图）
             </Typography>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -369,10 +369,10 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                       <Box component="img" src={src} alt={r.name || '参考图'}
                         sx={{
                           width: 66, height: 56, objectFit: 'cover', borderRadius: 1, display: 'block',
-                          border: '1px solid #e2e8f0', bgcolor: '#fff',
+                          border: '1px solid var(--line)', bgcolor: 'var(--surface)',
                         }} />
                       <Typography sx={{
-                        fontSize: 10.5, color: '#64748b', mt: 0.25, lineHeight: 1.35,
+                        fontSize: 10.5, color: 'var(--muted)', mt: 0.25, lineHeight: 1.35,
                         display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                       }}>
                         {r.role ? `${r.role} · ${r.name}` : (r.name || '参考图')}
@@ -390,15 +390,15 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           {override != null && override !== item.prompt && (
             <Chip size="small" color="primary" variant="outlined" label="已修改" sx={{ height: 20, fontSize: 10.5 }} />
           )}
-          <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1 }}>
+          <Typography sx={{ fontSize: 10.5, color: 'var(--muted)', flex: 1 }}>
             可直接改提示词，输入 @ 插入素材名（该图片会自动作为本镜参考图提交）
           </Typography>
         </Box>
         <Box ref={promptFieldRef} sx={{
           position: 'relative',
-          border: '1px solid #e2e8f0', borderRadius: 1, bgcolor: '#fff',
+          border: '1px solid var(--line)', borderRadius: 1, bgcolor: 'var(--surface)',
           transition: 'border-color .15s, box-shadow .15s',
-          '&:focus-within': { borderColor: '#93c5fd', boxShadow: '0 0 0 3px rgba(59,130,246,.10)' },
+          '&:focus-within': { borderColor: 'var(--accent-light)', boxShadow: '0 0 0 3px rgba(59,130,246,.10)' },
         }}>
           {/* 高亮层：与 textarea 使用完全相同的字体、字号、行高和内边距，保证像素级对齐 */}
           {promptValue ? (
@@ -409,13 +409,13 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
                 fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7, letterSpacing: 'normal',
                 whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'break-word',
                 overflowY: 'auto', overflowX: 'hidden', pointerEvents: 'none',
-                color: '#1e293b', scrollbarWidth: 'none',
+                color: 'var(--ink)', scrollbarWidth: 'none',
                 '&::-webkit-scrollbar': { display: 'none' },
               }}>
               {highlightParts.map((p, i) => (p.ref ? (
                 <Box component="a" key={i} aria-disabled="true"
                   sx={{
-                    color: '#2563eb', fontWeight: 600, textDecoration: 'none',
+                    color: 'var(--accent)', fontWeight: 600, textDecoration: 'none',
                     pointerEvents: 'none', cursor: 'text', userSelect: 'none',
                   }}>{p.t}</Box>
               ) : (
@@ -438,10 +438,10 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7, letterSpacing: 'normal',
               whiteSpace: 'pre-wrap', overflowWrap: 'break-word',
               // 有内容时文字由下层高亮层显示，textarea 只保留光标与选区
-              color: promptValue ? 'transparent' : '#1e293b',
+              color: promptValue ? 'transparent' : 'var(--ink)',
               WebkitTextFillColor: promptValue ? 'transparent' : 'inherit',
               caretColor: '#0f172a',
-              '&::placeholder': { color: '#94a3b8' },
+              '&::placeholder': { color: 'var(--muted)' },
               '&::selection': { background: 'rgba(37,99,235,.18)' },
             }}
           />
@@ -453,7 +453,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
           onClose={closeRefMenu}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
           transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-          PaperProps={{ sx: { maxHeight: 360, width: 280, mt: 0.5 } }}
+          PaperProps={{ sx: { maxHeight: 360, width: 280, maxWidth: 'calc(100vw - 32px)', mt: 0.5 } }}
         >
           <Box sx={{ p: 1, maxHeight: 340, overflow: 'auto' }}>
             {REF_GROUPS.map(({ kind, title }) => {
@@ -461,15 +461,15 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               if (!group.length) return null
               return (
                 <Box key={kind} sx={{ mb: 1 }}>
-                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8', px: 0.5, mb: 0.3 }}>{title}</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: 'var(--muted)', px: 0.5, mb: 0.3 }}>{title}</Typography>
                   {group.map((r) => (
                     <MenuItem key={r.path} onClick={() => insertRefTag(r)} sx={{ fontSize: 12, py: 0.5, gap: 0.75 }}>
-                      <Box sx={{ width: 24, height: 24, borderRadius: 0.5, bgcolor: '#e2e8f0', overflow: 'hidden', flex: 'none' }}>
+                      <Box sx={{ width: 24, height: 24, borderRadius: 0.5, bgcolor: 'var(--surface-alt)', overflow: 'hidden', flex: 'none' }}>
                         <Box component="img" src={assetImageUrl(r.path)} sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       </Box>
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography sx={{ fontSize: 12, lineHeight: 1.3 }}>{r.name || r.id}</Typography>
-                        <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{r.role || '参考'}</Typography>
+                        <Typography sx={{ fontSize: 10, color: 'var(--muted)' }}>{r.role || '参考'}</Typography>
                       </Box>
                     </MenuItem>
                   ))}
@@ -477,7 +477,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               )
             })}
             {!refs.length && (
-              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', px: 0.5, py: 1 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', px: 0.5, py: 1 }}>
                 还没有可引用的素材
               </Typography>
             )}
@@ -485,18 +485,18 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
         </Popover>
 
         {failed && job?.error && (
-          <Typography sx={{ fontSize: 11.5, color: '#b91c1c', bgcolor: '#fef2f2', borderRadius: 1, px: 1, py: 0.5 }}>
+          <Typography sx={{ fontSize: 11.5, color: 'error.main', bgcolor: 'var(--error-soft)', borderRadius: 1, px: 1, py: 0.5 }}>
             {job.error}
           </Typography>
         )}
         {/* 提示词中引用的图片缩略图 */}
         {parsedRefs.length > 0 && (
           <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 'none' }}>引用：</Typography>
+            <Typography sx={{ fontSize: 10.5, color: 'var(--muted)', flex: 'none' }}>引用：</Typography>
             {parsedRefs.map((r) => (
               <Tooltip key={r.path} title={`${r.role || '参考'} · ${r.name || r.id}`}>
                 <Box component="img" src={/^https?:\/\//i.test(String(r.path || '')) ? r.path : assetImageUrl(r.path)}
-                  sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', border: '1px solid #e2e8f0', cursor: 'help' }} />
+                  sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', border: '1px solid var(--line)', cursor: 'help' }} />
               </Tooltip>
             ))}
           </Box>
@@ -548,7 +548,7 @@ export default function VideoSection({
 
       {!withPrompt.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
-          <MovieIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+          <MovieIcon className="floaty" sx={{ fontSize: 40, color: 'var(--muted)', mb: 1 }} />
           <Typography className="hint-text">还没有可用的提示词，先在第 4 步生成分镜提示词</Typography>
         </Box>
       ) : (
@@ -562,18 +562,18 @@ export default function VideoSection({
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', rowGap: 0.75 }}>
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>画幅</Typography>
               <Select size="small" value={opt.ratio} onChange={(e) => setOpt((o) => ({ ...o, ratio: e.target.value }))}
-                sx={{ fontSize: 12.5, minWidth: 118, bgcolor: '#fff' }}>
+                sx={{ fontSize: 12.5, minWidth: 118, bgcolor: 'var(--surface)' }}>
                 {VIDEO_RATIOS.map((r) => <MenuItem key={r.key} value={r.key} sx={{ fontSize: 12.5 }}>{r.label}</MenuItem>)}
               </Select>
               <Typography sx={{ fontSize: 12.5, color: 'text.secondary', ml: 0.5 }}>清晰度</Typography>
               <Select size="small" value={opt.resolution} onChange={(e) => setOpt((o) => ({ ...o, resolution: e.target.value }))}
-                sx={{ fontSize: 12.5, minWidth: 120, bgcolor: '#fff' }}>
+                sx={{ fontSize: 12.5, minWidth: 120, bgcolor: 'var(--surface)' }}>
                 {resOpts.map((r) => <MenuItem key={r.key} value={r.key} sx={{ fontSize: 12.5 }}>{r.label}</MenuItem>)}
               </Select>
               <Tooltip title={caps ? caps.note : '自定义模型，能力未知'}>
                 <Chip size="small" variant="outlined"
                   label={caps ? caps.label : (videoModel || '未设模型')}
-                  sx={{ height: 22, fontSize: 11, borderColor: '#cbd5e1', color: '#475569' }} />
+                  sx={{ height: 22, fontSize: 11, borderColor: 'var(--line)', color: 'var(--muted)' }} />
               </Tooltip>
               <FormControlLabel sx={{ ml: 0, mr: 0 }}
                 control={<Switch size="small" checked={opt.watermark} onChange={(e) => setOpt((o) => ({ ...o, watermark: e.target.checked }))} />}
@@ -604,7 +604,7 @@ export default function VideoSection({
           </Box>
 
           {resWillDrop && (
-            <Typography sx={{ fontSize: 11.5, color: '#b45309', mt: 0.75 }}>
+            <Typography sx={{ fontSize: 11.5, color: 'var(--warning-text)', mt: 0.75 }}>
               已选 {opt.resolution}，但带参考图的镜头不支持这个清晰度，提交时会自动按 720p 出片。
             </Typography>
           )}
@@ -619,7 +619,7 @@ export default function VideoSection({
           {pending > 0 && (
             <Box className="busy-strip-wrap">
               <LinearProgress className="busy-strip" />
-              <Typography sx={{ fontSize: 11.5, color: '#64748b', mt: 0.5 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', mt: 0.5 }}>
                 已有 {pending} 条在排队或生成中，页面会自动刷新状态；关掉网页任务也不会丢
               </Typography>
             </Box>

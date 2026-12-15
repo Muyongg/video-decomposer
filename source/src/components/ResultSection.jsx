@@ -7,16 +7,16 @@ import { RESULT_TABS } from '../core/constants.js'
 import { assetImageUrl } from '../core/api.js'
 
 const shotChip = {
-  height: 20, fontSize: 11, bgcolor: '#eff6ff', color: '#1d4ed8',
-  border: '1px solid #dbeafe', '& .MuiChip-label': { px: 0.8 },
+  height: 20, fontSize: 11, bgcolor: 'var(--accent-soft)', color: 'var(--accent)',
+  border: '1px solid var(--accent-line)', '& .MuiChip-label': { px: 0.8 },
 }
 
 function ShotLine({ label, value, mono }) {
   if (!value) return null
   return (
     <Box sx={{ display: 'flex', gap: 0.75, fontSize: 12.5, lineHeight: 1.65 }}>
-      <Box sx={{ color: '#94a3b8', flexShrink: 0, width: 34 }}>{label}</Box>
-      <Box sx={{ color: '#1e293b', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: mono ? 'ui-monospace, Menlo, monospace' : 'inherit' }}>{value}</Box>
+      <Box sx={{ color: 'var(--muted)', flexShrink: 0, width: 34 }}>{label}</Box>
+      <Box sx={{ color: 'var(--ink)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: mono ? 'ui-monospace, Menlo, monospace' : 'inherit' }}>{value}</Box>
     </Box>
   )
 }
@@ -30,17 +30,17 @@ function ShotList({ shots }) {
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       {shots.map((s) => (
         <Box key={s.seg_no} sx={{
-          display: 'flex', gap: 1.5, p: 1.25, border: '1px solid #e5e7eb',
-          borderRadius: 2, bgcolor: '#fff', alignItems: 'flex-start',
+          display: 'flex', gap: 1.5, p: 1.25, border: '1px solid var(--line)',
+          borderRadius: 2, bgcolor: 'var(--surface)', alignItems: 'flex-start',
         }}>
           {s.frame_src && (
             <Box component="img" src={assetImageUrl(s.frame_src)} alt={`镜头 ${s.seg_no}`}
-              sx={{ width: 140, height: 79, objectFit: 'cover', borderRadius: 1, flexShrink: 0, bgcolor: '#f1f5f9' }} />
+              sx={{ width: 140, height: 79, objectFit: 'cover', borderRadius: 1, flexShrink: 0, bgcolor: 'var(--surface-soft)' }} />
           )}
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Box sx={{ display: 'flex', gap: 0.6, alignItems: 'center', flexWrap: 'wrap', mb: 0.6 }}>
-              <Chip size="small" label={`镜 ${s.seg_no}`} sx={{ ...shotChip, bgcolor: '#1d4ed8', color: '#fff', borderColor: '#1d4ed8' }} />
-              <Typography sx={{ fontSize: 12, color: '#64748b', fontFamily: 'ui-monospace, Menlo, monospace' }}>{s.time_range}</Typography>
+              <Chip size="small" label={`镜 ${s.seg_no}`} sx={{ ...shotChip, bgcolor: 'var(--accent)', color: 'var(--surface)', borderColor: 'var(--accent)' }} />
+              <Typography sx={{ fontSize: 12, color: 'var(--muted)', fontFamily: 'ui-monospace, Menlo, monospace' }}>{s.time_range}</Typography>
               {s.shot_size && <Chip size="small" label={s.shot_size} sx={shotChip} />}
               {s.movement && <Chip size="small" label={s.movement} sx={shotChip} />}
               {s.scene && <Chip size="small" label={s.scene} variant="outlined" sx={{ height: 20, fontSize: 11, '& .MuiChip-label': { px: 0.8 } }} />}
@@ -107,10 +107,10 @@ function CharacterEdit({ characters, onSave }) {
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         识别错了就地改，保存后生成设定图、分镜、视频都会用新描述；改过的角色需重新生成设定图。
       </Typography>
-      {err && <Typography sx={{ fontSize: 12, color: '#b91c1c', mb: 1 }}>{err}</Typography>}
+      {err && <Typography sx={{ fontSize: 12, color: 'error.main', mb: 1 }}>{err}</Typography>}
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {(characters || []).map((c) => (
-          <Box key={c.char_id} sx={{ border: '1px solid #e5e7eb', borderRadius: 2, bgcolor: '#fff', p: 1.5 }}>
+          <Box key={c.char_id} sx={{ border: '1px solid var(--line)', borderRadius: 2, bgcolor: 'var(--surface)', p: 1.5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
               <Chip size="small" label={c.char_id} sx={{ height: 22, fontSize: 11, fontWeight: 600 }} />
               <Box sx={{ flex: 1 }} />
@@ -143,8 +143,8 @@ export default function ResultSection({ result, text, tab, setTab, onCopyJson, o
       <Box>
         <StepTitle num="2">拆解结果</StepTitle>
         <Box className="empty-state">
-          <MovieIcon className="floaty" sx={{ fontSize: 44, color: '#cbd5e1', mb: 1 }} />
-          <Typography sx={{ fontSize: 14, color: '#64748b' }}>还没有拆解结果</Typography>
+          <MovieIcon className="floaty" sx={{ fontSize: 44, color: 'var(--muted)', mb: 1 }} />
+          <Typography sx={{ fontSize: 14, color: 'var(--muted)' }}>还没有拆解结果</Typography>
           <Typography className="hint-text" sx={{ mt: 0.5 }}>回到「接入并拆解」步骤，上传视频并生成</Typography>
         </Box>
       </Box>

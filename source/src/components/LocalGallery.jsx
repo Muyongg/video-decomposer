@@ -11,8 +11,8 @@ export default function LocalGallery({ images, busy, onUpload, onDelete, hint })
   return (
     <Box className="local-gallery">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: list.length ? 1 : 0 }}>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: '#334155' }}>本地图库</Typography>
-        <Typography sx={{ fontSize: 11.5, color: '#94a3b8', flex: 1, minWidth: 120 }}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>本地图库</Typography>
+        <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', flex: 1, minWidth: 120 }}>
           {hint || '上传后把缩略图拖到下面对应的卡片上即可替换；不拖就只是存着'}
         </Typography>
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden

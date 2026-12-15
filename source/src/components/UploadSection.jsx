@@ -89,15 +89,15 @@ export default function UploadSection({ videos, setVideos, selected, setSelected
           if (!busy && e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0])
         }}
         sx={{
-          border: '2px dashed', borderColor: over ? 'primary.main' : '#cfd9e6',
+          border: '2px dashed', borderColor: over ? 'var(--accent)' : 'var(--accent-line)',
           borderRadius: 2.5, p: 4, textAlign: 'center', color: 'text.secondary',
-          cursor: busy ? 'not-allowed' : 'pointer', bgcolor: over ? '#eff6ff' : '#f8fafc',
+          cursor: busy ? 'not-allowed' : 'pointer', bgcolor: over ? 'var(--accent-soft)' : 'var(--surface-soft)',
           transition: 'all .2s', opacity: busy ? 0.7 : 1,
         }}
       >
-        <CloudUploadIcon className={busy ? '' : 'floaty'} sx={{ fontSize: 40, color: over ? '#2563eb' : '#9aabc0', mb: 1.25 }} />
-        <Typography sx={{ fontSize: 15, fontWeight: 600, color: '#334155' }}>点击选择或拖入视频文件</Typography>
-        <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 0.6 }}>mp4 / mov / webm · 最大 500MB · 仅上传到你的独立会话空间</Typography>
+        <CloudUploadIcon className={busy ? '' : 'floaty'} sx={{ fontSize: 40, color: over ? 'var(--accent)' : 'var(--muted)', mb: 1.25 }} />
+        <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>点击选择或拖入视频文件</Typography>
+        <Typography sx={{ fontSize: 12, color: 'var(--muted)', mt: 0.6 }}>mp4 / mov / webm · 最大 500MB · 仅上传到你的独立会话空间</Typography>
       </Box>
       <input ref={fileRef} type="file" accept="video/*" hidden
         onChange={(e) => { if (e.target.files.length) uploadFile(e.target.files[0]) }} />
@@ -118,17 +118,17 @@ export default function UploadSection({ videos, setVideos, selected, setSelected
               <Box key={v.name} className={`video-row${on ? ' is-active' : ''}`} onClick={() => setSelected(v.name)}>
                 <MovieOutlinedIcon sx={{ fontSize: 20, color: on ? '#2563eb' : '#94a3b8', flex: 'none' }} />
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: on ? 700 : 500, color: on ? '#1d4ed8' : '#334155',
+                  <Typography sx={{ fontSize: 13, fontWeight: on ? 700 : 500, color: on ? 'var(--accent)' : 'var(--ink)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={v.name}>
                     {v.name}
                   </Typography>
-                  <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  <Typography sx={{ fontSize: 11.5, color: 'var(--muted)' }}>
                     {fmtSize(v.size)}{on ? ' · 当前使用' : ''}
                   </Typography>
                 </Box>
-                {on && <CheckCircleIcon sx={{ fontSize: 16, color: '#2563eb', flex: 'none' }} />}
+                {on && <CheckCircleIcon sx={{ fontSize: 16, color: 'var(--accent)', flex: 'none' }} />}
                 <Tooltip title="删除这个视频">
-                  <IconButton size="small" sx={{ flex: 'none', color: '#94a3b8', '&:hover': { color: '#dc2626', bgcolor: '#fef2f2' } }}
+                  <IconButton size="small" sx={{ flex: 'none', color: 'var(--muted)', '&:hover': { color: 'error.main', bgcolor: 'var(--error-soft)' } }}
                     onClick={(e) => { e.stopPropagation(); setPending(v) }} disabled={busy || externalBusy}>
                     <DeleteOutlineIcon sx={{ fontSize: 18 }} />
                   </IconButton>
@@ -143,11 +143,11 @@ export default function UploadSection({ videos, setVideos, selected, setSelected
         PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={{ fontSize: 16, fontWeight: 700, pb: 0.5 }}>删除这个视频？</DialogTitle>
         <DialogContent>
-          <DialogContentText sx={{ fontSize: 13.5, color: '#475569' }}>
-            <Box component="span" sx={{ fontWeight: 700, color: '#1e293b' }}>{pending?.name}</Box>
+          <DialogContentText sx={{ fontSize: 13.5, color: 'var(--muted)' }}>
+            <Box component="span" sx={{ fontWeight: 700, color: 'var(--ink)' }}>{pending?.name}</Box>
             {' '}将从本会话删除，需要重新上传才能再拆解。
           </DialogContentText>
-          <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 1 }}>
+          <Typography sx={{ fontSize: 12, color: 'var(--muted)', mt: 1 }}>
             已生成的拆解结果和参考图不受影响，仍可继续查看和下载。
           </Typography>
         </DialogContent>

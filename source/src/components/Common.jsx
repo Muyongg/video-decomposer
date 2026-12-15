@@ -7,7 +7,7 @@ export function Card({ step, title, children, extra, sx }) {
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.75 }}>
         {step && (
           <Box sx={{
-            width: 26, height: 26, borderRadius: '50%', bgcolor: 'primary.main', color: '#fff',
+            width: 26, height: 26, borderRadius: '50%', bgcolor: 'primary.main', color: 'var(--surface)',
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flex: 'none',
           }}>{step}</Box>
         )}
@@ -52,12 +52,12 @@ export function ResultTable({ rows }) {
     <Box sx={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr>{keys.map((k) => <th key={k} style={{ border: '1px solid #e5e7eb', padding: '8px 10px', textAlign: 'left', background: '#f9fafb', whiteSpace: 'nowrap' }}>{k}</th>)}</tr>
+          <tr>{keys.map((k) => <th key={k} style={{ border: '1px solid var(--line)', padding: '8px 10px', textAlign: 'left', background: 'var(--surface-alt)', whiteSpace: 'nowrap' }}>{k}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>{keys.map((k) => (
-              <td key={k} style={{ border: '1px solid #e5e7eb', padding: '8px 10px', verticalAlign: 'top' }}>
+              <td key={k} style={{ border: '1px solid var(--line)', padding: '8px 10px', verticalAlign: 'top' }}>
                 {r[k] == null ? '' : String(r[k])}
               </td>
             ))}</tr>
@@ -70,11 +70,11 @@ export function ResultTable({ rows }) {
 
 export function ViewGrid({ views, names, urlFor }) {
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 1.5, mt: 2 }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)' }, gap: 1.5, mt: 2 }}>
       {Object.entries(views || {}).map(([key, path]) => (
-        <Box key={key} sx={{ border: '1px solid #e5e7eb', borderRadius: 1, overflow: 'hidden', background: '#fafbfc' }}>
+        <Box key={key} sx={{ border: '1px solid var(--line)', borderRadius: 1, overflow: 'hidden', background: 'var(--surface-alt)' }}>
           <Box component="img" src={urlFor(path)} alt={names[key] || key}
-            sx={{ width: '100%', aspectRatio: '9/16', objectFit: 'cover', display: 'block', background: '#eef1f5' }} />
+            sx={{ width: '100%', aspectRatio: '9/16', objectFit: 'cover', display: 'block', background: 'var(--surface-alt)' }} />
           <Box sx={{ p: 0.75, fontSize: 12, color: 'text.secondary', textAlign: 'center' }}>{names[key] || key}</Box>
         </Box>
       ))}

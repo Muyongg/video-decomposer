@@ -31,8 +31,8 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
     <Box
       className="fade-up"
       sx={{
-        border: '1px solid', borderColor: empty ? '#fde68a' : '#e6ebf2',
-        bgcolor: empty ? '#fffdf7' : '#fff',
+        border: '1px solid', borderColor: empty ? 'var(--warning-line)' : 'var(--line)',
+        bgcolor: empty ? 'var(--warning-soft)' : 'var(--surface)',
         borderRadius: 2.5, p: 1.75, display: 'flex', flexDirection: 'column', gap: 1.25,
         animationDelay: `${Math.min(index, 8) * 40}ms`,
       }}
@@ -41,7 +41,7 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
         <Box className="seg-badge">第 {seg} 镜</Box>
         {item.time_range && <Chip size="small" variant="outlined" label={item.time_range} sx={{ height: 22, fontSize: 11.5 }} />}
         {len > 0 && (
-          <Typography sx={{ fontSize: 11.5, flex: 'none', color: badLine || short ? '#b45309' : 'text.secondary' }}>
+          <Typography sx={{ fontSize: 11.5, flex: 'none', color: badLine || short ? 'var(--warning-text)' : 'text.secondary' }}>
             {len} 字{tip}
           </Typography>
         )}
@@ -59,7 +59,7 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
         </Box>
         <Tooltip title={mine ? '正在生成…' : '只重新生成这一镜'}>
           <span>
-            <IconButton size="small" onClick={() => onGenOne(seg)} disabled={busy} sx={{ color: '#6366f1' }}>
+            <IconButton size="small" onClick={() => onGenOne(seg)} disabled={busy} sx={{ color: 'var(--accent)' }}>
               <RefreshIcon fontSize="small" className={mine ? 'spin' : ''} />
             </IconButton>
           </span>
@@ -72,9 +72,9 @@ function SegCard({ item, index, busy, busyId, onChange, onGenOne, onCopy, rule }
       </Box>
 
       {(item.plot || item.dialogue) && (
-        <Box sx={{ fontSize: 12, color: '#64748b', bgcolor: '#f8fafc', borderRadius: 1.5, px: 1.25, py: 0.75, lineHeight: 1.7 }}>
-          {item.plot && <Box><Box component="span" sx={{ color: '#94a3b8' }}>剧情：</Box>{item.plot}</Box>}
-          {item.dialogue && <Box><Box component="span" sx={{ color: '#94a3b8' }}>台词：</Box>{item.dialogue}</Box>}
+        <Box sx={{ fontSize: 12, color: 'var(--muted)', bgcolor: 'var(--surface-soft)', borderRadius: 1.5, px: 1.25, py: 0.75, lineHeight: 1.7 }}>
+          {item.plot && <Box><Box component="span" sx={{ color: 'var(--muted)' }}>剧情：</Box>{item.plot}</Box>}
+          {item.dialogue && <Box><Box component="span" sx={{ color: 'var(--muted)' }}>台词：</Box>{item.dialogue}</Box>}
         </Box>
       )}
 
@@ -128,18 +128,18 @@ export default function StoryboardSection({
           当前是<b>演示数据预览</b>：内容来自程序内置示例，不是你生成的结果，也不会写入任何记录。要真正生成请点「全部重新生成」。
         </Alert>
       ) : savedLabel ? (
-        <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 1.25 }}>
+        <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', mb: 1.25 }}>
           读取自 {savedLabel} 保存的记录{sourceLabel ? ` · ${sourceLabel}` : ''}
         </Typography>
       ) : meta?.source === 'legacy' ? (
-        <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 1.25 }}>
+        <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', mb: 1.25 }}>
           这份是旧版本保存的记录，没有记录保存时间
         </Typography>
       ) : null}
 
       {!list.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
-          <MovieFilterIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+          <MovieFilterIcon className="floaty" sx={{ fontSize: 40, color: 'var(--muted)', mb: 1 }} />
           <Typography className="hint-text">还没有分镜数据，先在第 1 步完成拆解</Typography>
         </Box>
       ) : (
@@ -164,7 +164,7 @@ export default function StoryboardSection({
               <Box className="sb-group" sx={{ flex: 1, minWidth: 200 }}>
                 <Typography className="sb-label">画面风格</Typography>
                 <Select size="small" value={style} onChange={(e) => setStyle(e.target.value)}
-                  sx={{ fontSize: 12.5, flex: 1, minWidth: 0, maxWidth: 340, bgcolor: '#fff' }}>
+                  sx={{ fontSize: 12.5, flex: 1, minWidth: 0, maxWidth: 340, bgcolor: 'var(--surface)' }}>
                   {STYLES.map((s) => <MenuItem key={s} value={s} sx={{ fontSize: 12.5 }}>{s}</MenuItem>)}
                 </Select>
               </Box>

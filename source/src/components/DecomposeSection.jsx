@@ -50,7 +50,7 @@ export default function DecomposeSection({
     <Box>
       <StepTitle num="1.2">接入 AI 并解析视频</StepTitle>
       <Alert severity={apiConfigured ? 'success' : 'warning'} sx={{ mb: 2, fontSize: 13,
-        bgcolor: apiConfigured ? '#ecfdf5' : '#fffbeb', border: '1px solid', borderColor: apiConfigured ? '#a7f3d0' : '#fde68a' }}>
+        bgcolor: apiConfigured ? 'var(--success-soft)' : 'var(--warning-soft)', border: '1px solid', borderColor: apiConfigured ? 'var(--success-line)' : 'var(--warning-line)' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           {apiConfigured
             ? <><CheckCircleIcon sx={{ fontSize: 18 }} />API 配置已就绪（剧本模型、出图模型都配好了）</>
@@ -62,10 +62,10 @@ export default function DecomposeSection({
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
         <Field label="本次要拆解的视频">
           <Box sx={{
-            px: 1.25, py: '9.5px', border: '1px solid #e2e8f0', borderRadius: 1,
-            bgcolor: selected ? '#f1f6ff' : '#f8fafc',
-            borderColor: selected ? '#bfd4f5' : '#e2e8f0',
-            fontSize: 13, fontWeight: selected ? 600 : 400, color: selected ? '#1d4ed8' : '#94a3b8',
+            px: 1.25, py: '9.5px', border: '1px solid var(--line)', borderRadius: 1,
+            bgcolor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
+            borderColor: selected ? 'var(--accent-line)' : 'var(--line)',
+            fontSize: 13, fontWeight: selected ? 600 : 400, color: selected ? 'var(--accent)' : 'var(--muted)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }} title={selected || ''}>
             {selected || '（还没上传，先在上面传一个）'}
@@ -73,8 +73,8 @@ export default function DecomposeSection({
         </Field>
         <Field label="解析方式">
           <Box sx={{
-            px: 1.25, py: '9.5px', border: '1px solid #e2e8f0', borderRadius: 1,
-            bgcolor: '#f8fafc', fontSize: 13, color: '#475569',
+            px: 1.25, py: '9.5px', border: '1px solid var(--line)', borderRadius: 1,
+            bgcolor: 'var(--surface-soft)', fontSize: 13, color: 'var(--muted)',
           }}>
             整段视频直传，由模型自己切镜头
           </Box>
@@ -139,7 +139,7 @@ export default function DecomposeSection({
       <Dialog open={!!preview} onClose={() => setPreview(null)} maxWidth="md" fullWidth
         PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1 }}>
-          <MenuBookIcon sx={{ color: '#2563eb' }} />
+          <MenuBookIcon sx={{ color: 'var(--accent)' }} />
           <Box sx={{ flex: 1 }}>
             <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{preview?.name || '剧本规范'}</Typography>
             <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
@@ -152,11 +152,11 @@ export default function DecomposeSection({
             ? <Typography className="hint-text">加载中…</Typography>
             : <Box component="pre" sx={{
               m: 0, fontSize: 12.5, lineHeight: 1.75, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#1e293b',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: 'var(--ink)',
             }}>{preview?.content || ''}</Box>}
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
-          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>
+          <Typography sx={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>
             想改规范？直接改 skills 目录下的 md 文件，刷新页面就生效
           </Typography>
           <Button onClick={() => setPreview(null)} variant="contained">知道了</Button>

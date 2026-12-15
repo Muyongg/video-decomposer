@@ -117,15 +117,15 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
           const on = selected.includes(label)
           return (
             <Box key={label} className="img-card" style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }} sx={{
-              position: 'relative', borderRadius: 2, overflow: 'hidden', background: '#fafbfc',
-              border: '1px solid', borderColor: on ? '#2563eb' : '#e6ebf2',
+              position: 'relative', borderRadius: 2, overflow: 'hidden', background: 'var(--surface-alt)',
+              border: '1px solid', borderColor: on ? 'var(--accent)' : 'var(--line)',
               boxShadow: on ? '0 0 0 2px rgba(37,99,235,.18)' : 'none',
               '&:hover .img-acts': { opacity: 1 },
             }}>
               <Box component="img" src={url} alt={showName(label)} loading="lazy"
                 onClick={() => setView(i)}
                 sx={{ width: '100%', aspectRatio: aspect, objectFit: landscape ? 'contain' : 'cover',
-                  bgcolor: landscape ? '#fff' : 'transparent', display: 'block', cursor: 'zoom-in' }} />
+                  bgcolor: landscape ? 'var(--surface)' : 'transparent', display: 'block', cursor: 'zoom-in' }} />
 
               {/* 勾选框：左上角 */}
               <Checkbox size="small" checked={on} onChange={() => toggle(label)}
@@ -133,7 +133,7 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
                 sx={{
                   position: 'absolute', top: 4, left: 4, p: 0.25,
                   bgcolor: 'rgba(255,255,255,.9)', borderRadius: 1,
-                  '&:hover': { bgcolor: '#fff' },
+                  '&:hover': { bgcolor: 'var(--surface)' },
                 }} />
 
               {/* 右上角：下载 / 看大图 */}
@@ -143,20 +143,20 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
               }}>
                 <Tooltip title="看大图">
                   <IconButton size="small" onClick={() => setView(i)}
-                    sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                    sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: 'var(--surface)' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
                     <ZoomInIcon sx={{ fontSize: 15 }} />
                   </IconButton>
                 </Tooltip>
                 <Tooltip title="保存这张">
                   <IconButton size="small" onClick={() => downloadOne(label, url)}
-                    sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                    sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: 'var(--surface)' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
                     <DownloadIcon sx={{ fontSize: 15 }} />
                   </IconButton>
                 </Tooltip>
                 {onReplace && (
                   <Tooltip title="替换为本地图片">
                     <IconButton size="small" onClick={() => onReplace(label)}
-                      sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                      sx={{ bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: 'var(--surface)' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
                       <FileUploadIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                   </Tooltip>
@@ -164,8 +164,8 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
               </Box>
 
               <Box sx={{ px: 0.6, py: 0.5, fontSize: 11, textAlign: 'center',
-                color: on ? '#1d4ed8' : 'text.secondary', fontWeight: on ? 600 : 400,
-                borderTop: '1px solid #eef2f6', background: '#fff' }}>
+                color: on ? 'var(--accent)' : 'text.secondary', fontWeight: on ? 600 : 400,
+                borderTop: '1px solid #eef2f6', background: 'var(--surface)' }}>
                 {busyKey === label ? '保存中…' : showName(label)}
               </Box>
             </Box>
@@ -184,7 +184,7 @@ function ImageCells({ images, prefix = '参考图', aspect = '9/16', onReplace }
           <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1.2, color: '#e2e8f0' }}>
               <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{showName(current[0])}</Typography>
-              <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>{view + 1} / {entries.length}</Typography>
+              <Typography sx={{ fontSize: 11, color: 'var(--muted)' }}>{view + 1} / {entries.length}</Typography>
               <Box sx={{ flex: 1 }} />
               <Button size="small" variant="contained" startIcon={<DownloadIcon />}
                 onClick={() => downloadOne(current[0], current[1])} sx={{ whiteSpace: 'nowrap' }}>
@@ -301,17 +301,17 @@ export function CharacterViews({
                   style={{ animationDelay: `${list.findIndex((y) => y.id === x.id) * 50}ms` }}
                   sx={{
                     cursor: busy ? 'default' : 'pointer', px: 1.4, py: 0.9, borderRadius: 2,
-                    border: '1px solid', borderColor: on ? '#2563eb' : '#e6ebf2',
-                    bgcolor: on ? '#eff6ff' : '#fff', minWidth: 104,
+                    border: '1px solid', borderColor: on ? 'var(--accent)' : 'var(--line)',
+                    bgcolor: on ? 'var(--accent-soft)' : 'var(--surface)', minWidth: 104,
                     boxShadow: on ? '0 0 0 2px rgba(37,99,235,.12)' : 'none',
                   }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: on ? 700 : 500, color: on ? '#1d4ed8' : '#334155' }}>
+                  <Typography sx={{ fontSize: 13, fontWeight: on ? 700 : 500, color: on ? 'var(--accent)' : 'var(--ink)' }}>
                     {x.name}
                   </Typography>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4, mt: 0.2 }}>
                     <Box className={working ? 'dot-working' : ''} sx={{ width: 5, height: 5, borderRadius: '50%',
                       bgcolor: working ? '#f59e0b' : done ? '#10b981' : '#cbd5e1' }} />
-                    <Typography sx={{ fontSize: 10.5, color: working ? '#b45309' : done ? '#047857' : '#94a3b8' }}>
+                    <Typography sx={{ fontSize: 10.5, color: working ? 'var(--warning-text)' : done ? 'success.main' : 'var(--muted)' }}>
                       {working ? '生成中…' : done ? `已出图 ${Object.keys(generated[x.id].images).length} 张` : '未出图'}
                     </Typography>
                   </Box>
@@ -321,9 +321,9 @@ export function CharacterViews({
           </Box>
 
           {/* 生成补充要求：出图跑偏（出成外国人、妆太浓、年龄不对）时改这一句就行 */}
-          <Box sx={{ mb: 1.5, p: 1.3, border: '1px solid #e6ebf2', borderRadius: 2, bgcolor: '#fbfcff' }}>
+          <Box sx={{ mb: 1.5, p: 1.3, border: '1px solid var(--line)', borderRadius: 2, bgcolor: 'var(--surface-soft)' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.8, flexWrap: 'wrap' }}>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#1e293b' }}>
+              <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
                 设定图补充要求（可选）
               </Typography>
               <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
@@ -347,7 +347,7 @@ export function CharacterViews({
               inputProps={{ maxLength: 200 }}
               helperText="想要什么样就直接写什么样（「东亚面孔」比「不要外国人」更管用）；改了这句再点重新生成，旧图不会再被拿来当参考，错的脸才改得掉。"
               FormHelperTextProps={{ sx: { fontSize: 10.5, mx: 0, mt: 0.6, lineHeight: 1.5 } }}
-              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+              sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'var(--surface)' } }}
             />
             <Box sx={{ display: 'flex', gap: 0.6, flexWrap: 'wrap', mt: 0.8 }}>
               {QUICK_EXTRAS.map((s) => {
@@ -381,16 +381,16 @@ export function CharacterViews({
           <Msg text={state.msg} kind={state.kind} />
 
           {cur?.fixedDesc && (
-            <Box sx={{ mt: 1.5, p: 1.5, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2, fontSize: 12 }}>
+            <Box sx={{ mt: 1.5, p: 1.5, bgcolor: 'var(--accent-soft)', border: '1px solid var(--accent-line)', borderRadius: 2, fontSize: 12 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Box component="b" sx={{ color: '#1e40af', flex: 1 }}>✓ {curName} 已锁定长相穿搭</Box>
+                <Box component="b" sx={{ color: 'var(--accent)', flex: 1 }}>✓ {curName} 已锁定长相穿搭</Box>
                 {cur.prompt && (
                   <Button size="small" onClick={() => setPromptOpen(true)} sx={{ minWidth: 0, py: 0, fontSize: 12 }}>
                     看提示词
                   </Button>
                 )}
               </Box>
-              <Box sx={{ mt: 0.5, whiteSpace: 'pre-wrap', color: '#334155' }}>{cur.fixedDesc}</Box>
+              <Box sx={{ mt: 0.5, whiteSpace: 'pre-wrap', color: 'var(--ink)' }}>{cur.fixedDesc}</Box>
             </Box>
           )}
 
@@ -398,7 +398,7 @@ export function CharacterViews({
             ? <ImageCells images={cur.images} aspect="16/9" prefix={`人物设定图-${charId}-${curName}`} onReplace={handleReplace} />
             : (
               <Box className="empty-state" sx={{ py: 4 }}>
-                <ImageIcon className="floaty" sx={{ fontSize: 36, color: '#cbd5e1', mb: 1 }} />
+                <ImageIcon className="floaty" sx={{ fontSize: 36, color: 'var(--muted)', mb: 1 }} />
                 <Typography className="hint-text">
                   {curName}还没出图，点上面按钮生成
                 </Typography>
@@ -421,7 +421,7 @@ export function CharacterViews({
           </Typography>
         </DialogTitle>
         <DialogContent dividers>
-          <Box sx={{ fontSize: 12.5, lineHeight: 1.9, whiteSpace: 'pre-wrap', color: '#334155' }}>{cur?.prompt}</Box>
+          <Box sx={{ fontSize: 12.5, lineHeight: 1.9, whiteSpace: 'pre-wrap', color: 'var(--ink)' }}>{cur?.prompt}</Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
           <Button onClick={() => { navigator.clipboard?.writeText(cur?.prompt || '') }}>复制</Button>
@@ -479,7 +479,7 @@ export function AssetBlock({
             <ToggleButton key={o.key} value={o.key}>{o.label}</ToggleButton>
           ))}
         </ToggleButtonGroup>
-        <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>{opt.hint}</Typography>
+        <Typography sx={{ fontSize: 11, color: 'var(--muted)' }}>{opt.hint}</Typography>
         <Box sx={{ flex: 1 }} />
         <Chip size="small" variant="outlined"
           label={`已就绪 ${doneCount} / ${slots.length || 0}`}
@@ -507,7 +507,7 @@ export function AssetBlock({
 
       {!slots.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
-          <ImageIcon className="floaty" sx={{ fontSize: 36, color: '#cbd5e1', mb: 1 }} />
+          <ImageIcon className="floaty" sx={{ fontSize: 36, color: 'var(--muted)', mb: 1 }} />
           <Typography className="hint-text">还没有{label}数据，先在第 1 步完成拆解</Typography>
         </Box>
       ) : (
@@ -521,19 +521,19 @@ export function AssetBlock({
                 className="fade-up drop-slot"
                 style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}
                 sx={{
-                  border: '1px solid', borderColor: isLocal ? '#7dd3fc' : url ? '#e6ebf2' : '#dbe3ee',
-                  borderRadius: 2, overflow: 'hidden', bgcolor: '#fff', position: 'relative',
+                  border: '1px solid', borderColor: isLocal ? 'var(--accent-light)' : 'var(--line)',
+                  borderRadius: 2, overflow: 'hidden', bgcolor: 'var(--surface)', position: 'relative',
                 }}>
                 {url ? (
                   <Box component="img" src={url} alt={s.id} onClick={() => setZoom(url)}
                     sx={{ width: '100%', aspectRatio: aspect, objectFit: isScene ? 'cover' : 'contain',
-                      bgcolor: isScene ? 'transparent' : '#fff', display: 'block', cursor: 'zoom-in' }} />
+                      bgcolor: isScene ? 'transparent' : 'var(--surface)', display: 'block', cursor: 'zoom-in' }} />
                 ) : (
                   <Box onClick={() => pickFor(s.id)}
                     sx={{ aspectRatio: aspect, display: 'grid', placeItems: 'center', cursor: 'pointer',
-                      bgcolor: '#fafcff', color: '#94a3b8', fontSize: 12, textAlign: 'center', lineHeight: 1.8 }}>
+                      bgcolor: 'var(--surface-soft)', color: 'var(--muted)', fontSize: 12, textAlign: 'center', lineHeight: 1.8 }}>
                     <Box>
-                      <ImageIcon sx={{ fontSize: 26, color: '#cbd5e1' }} />
+                      <ImageIcon sx={{ fontSize: 26, color: 'var(--muted)' }} />
                       <Box>拖图到这里</Box>
                       <Box sx={{ fontSize: 11 }}>或点一下选本地图片</Box>
                     </Box>
@@ -560,11 +560,11 @@ export function AssetBlock({
 
                 {isScene && frames.length > 0 && (
                   <Box sx={{ px: 0.9, py: 0.5, borderTop: '1px solid #eef2f6', display: 'flex',
-                    alignItems: 'center', gap: 0.5, bgcolor: '#fafcff' }}>
-                    <Typography sx={{ fontSize: 10.5, color: '#64748b', flex: 'none' }}>原片参考</Typography>
+                    alignItems: 'center', gap: 0.5, bgcolor: 'var(--surface-soft)' }}>
+                    <Typography sx={{ fontSize: 10.5, color: 'var(--muted)', flex: 'none' }}>原片参考</Typography>
                     <Select size="small" displayEmpty value={frameOf[s.id] || ''}
                       onChange={(e) => onPickFrame?.(s.id, e.target.value)}
-                      sx={{ fontSize: 10.5, height: 24, flex: 1, minWidth: 0, bgcolor: '#fff',
+                      sx={{ fontSize: 10.5, height: 24, flex: 1, minWidth: 0, bgcolor: 'var(--surface)',
                         '& .MuiSelect-select': { py: 0.2, px: 0.7 } }}>
                       <MenuItem value="" sx={{ fontSize: 11 }}>不用（纯文字）</MenuItem>
                       {frames.map((f) => (
@@ -581,8 +581,8 @@ export function AssetBlock({
                 )}
 
                 <Box sx={{ px: 0.9, py: 0.6, borderTop: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <Typography sx={{ fontSize: 11, color: '#475569', fontWeight: 600, flex: 'none' }}>{s.id}</Typography>
-                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8', flex: 1, minWidth: 0, overflow: 'hidden',
+                  <Typography sx={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, flex: 'none' }}>{s.id}</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: 'var(--muted)', flex: 1, minWidth: 0, overflow: 'hidden',
                     textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.desc}</Typography>
                   {isLocal && (
                     <Button size="small" onClick={() => onClearRef?.(s.id)}
@@ -618,7 +618,7 @@ export function AssetBlock({
           <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这个道具？</Typography>
         </DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.9 }}>
             道具「<b>{delId}</b>」会从清单里移除，已经生成的参考图也会一并删除，之后生成视频不会再带上它。
           </Typography>
         </DialogContent>
@@ -649,13 +649,13 @@ export function AssetLibrary({ groups = [], busy, onDelete }) {
 
       {!groups.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
-          <ImageIcon className="floaty" sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+          <ImageIcon className="floaty" sx={{ fontSize: 40, color: 'var(--muted)', mb: 1 }} />
           <Typography className="hint-text">还没有任何图片资产，先去生成或上传</Typography>
         </Box>
       ) : (
         groups.map((g) => (
           <Box key={g.kind} sx={{ mb: 2.5 }}>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#334155', mb: 1 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', mb: 1 }}>
               {g.label}（{g.items?.length || 0}）
             </Typography>
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
@@ -665,22 +665,22 @@ export function AssetLibrary({ groups = [], busy, onDelete }) {
                     onClick={() => setZoom(assetImageUrl(it.path))}
                     sx={{
                       width: '100%', aspectRatio: '1/1', objectFit: 'cover', borderRadius: 2,
-                      cursor: 'zoom-in', bgcolor: '#f1f5f9', border: '1px solid #e6ebf2',
+                      cursor: 'zoom-in', bgcolor: 'var(--surface-soft)', border: '1px solid var(--line)',
                     }} />
                   <Tooltip title="删除这张图">
                     <IconButton size="small" disabled={busy}
                       onClick={() => setDel({ kind: g.kind, id: it.id, name: it.name })}
-                      sx={{ position: 'absolute', top: 4, right: 4, bgcolor: 'rgba(255,255,255,.9)', '&:hover': { bgcolor: '#fff' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
-                      <DeleteOutlineIcon sx={{ fontSize: 15, color: '#b91c1c' }} />
+                      sx={{ position: 'absolute', top: 4, right: 4, bgcolor: 'rgba(255,255,255,.9)', '&:hover': { bgcolor: 'var(--surface)' }, boxShadow: '0 1px 4px rgba(15,23,42,.18)' }}>
+                      <DeleteOutlineIcon sx={{ fontSize: 15, color: 'error.main' }} />
                     </IconButton>
                   </Tooltip>
                   <Box sx={{ mt: 0.5 }}>
-                    <Typography sx={{ fontSize: 11, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <Typography sx={{ fontSize: 11, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {it.name}
                     </Typography>
                     <Chip size="small" variant="outlined"
                       label={it.source === 'local' ? '本地' : 'AI'}
-                      sx={{ fontSize: 10, height: 16, mt: 0.3, color: it.source === 'local' ? '#0f766e' : '#1d4ed8', borderColor: it.source === 'local' ? '#99f6e4' : '#bfdbfe' }} />
+                      sx={{ fontSize: 10, height: 16, mt: 0.3, color: it.source === 'local' ? 'success.main' : 'var(--accent)', borderColor: it.source === 'local' ? 'var(--success-line)' : 'var(--accent-line)' }} />
                   </Box>
                 </Box>
               ))}
@@ -706,7 +706,7 @@ export function AssetLibrary({ groups = [], busy, onDelete }) {
           <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这张图？</Typography>
         </DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.9 }}>
             「<b>{del?.name}</b>」会被删除，删除后不可恢复。
           </Typography>
         </DialogContent>
