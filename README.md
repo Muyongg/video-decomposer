@@ -34,22 +34,21 @@ storage/                  会话数据（git 忽略，不要提交）
 npm install
 cd source && npm install && cd ..
 
-# 2. 启动（后端同时托管 public 里的前端）
-PORT=3085 node server.js   # 也可以 npm start，不加 PORT 时默认 3000
+# 2. 启动（会自动先构建前端到 public/，再启动后端托管）
+PORT=3085 npm start   # 不加 PORT 时默认 3000
 ```
 
 打开 http://localhost:3085 。
 
-要改前端并热更新，另开一个终端跑 `cd source && npm run dev`，同时保持后端在 3085 运行。
+要改前端并热更新，另开一个终端跑 `npm run dev:ui`（Vite 默认 5173，/api 已代理到 3085），同时保持后端在 3085 运行。
 
-## 改了前端必须重新构建
-
-源码改动不会自动出现在 `public/`，不构建就发布等于没改：
+## 改了前端只需一条命令
 
 ```bash
-cd source && npm run build
-cd .. && rm -rf public/assets && cp -r source/dist/assets public/assets && cp source/dist/index.html public/index.html
+npm run build   # 在项目根目录执行，Vite 直接输出到 public/，刷新页面即可
 ```
+
+`vite.config.js` 已配置 `build.outDir = '../public'`，不需要再手动拷贝 `dist`。
 
 ## 发布
 

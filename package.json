@@ -4,8 +4,11 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "build": "npm --prefix source run build",
+    "prestart": "npm run build",
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "dev:ui": "npm --prefix source run dev"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
