@@ -141,11 +141,11 @@ export default function ResultSection({ result, text, tab, setTab, onCopyJson, o
   if (!result) {
     return (
       <Box>
-        <StepTitle num="2">拆解结果</StepTitle>
+        <StepTitle num="02">拆解结果</StepTitle>
         <Box className="empty-state">
           <MovieIcon className="floaty" sx={{ fontSize: 44, color: 'var(--muted)', mb: 1 }} />
           <Typography sx={{ fontSize: 14, color: 'var(--muted)' }}>还没有拆解结果</Typography>
-          <Typography className="hint-text" sx={{ mt: 0.5 }}>回到「接入并拆解」步骤，上传视频并生成</Typography>
+          <Typography className="hint-text" sx={{ mt: 0.5 }}>在上方「原片与拆解」上传视频并生成</Typography>
         </Box>
       </Box>
     )
@@ -167,7 +167,7 @@ export default function ResultSection({ result, text, tab, setTab, onCopyJson, o
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <StepTitle num="2">拆解结果</StepTitle>
+      <StepTitle num="02">拆解结果</StepTitle>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
         <Box sx={{ display: 'flex', gap: 0.6, flexWrap: 'wrap', flex: 1 }}>
           {RESULT_TABS.map((t) => (

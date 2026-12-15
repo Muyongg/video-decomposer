@@ -35,7 +35,7 @@ const STATUS = {
   cancelled: { text: '已取消', color: 'default' },
 }
 
-function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, onPickRefs, onAutoPick, override, onPromptChange, onPickRefPath }) {
+function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, refs, picked, manual, onPickRefs, onAutoPick, override, onPromptChange, onPickRefPath }) {
   const seg = Number(item.seg_no) || index + 1
   const st = job?.status || ''
   const meta = STATUS[st]
@@ -291,8 +291,8 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
               <Typography sx={{ fontSize: 12, color: 'text.secondary', flex: 'none' }}>参考图</Typography>
               <Select multiple size="small" value={chosen} disabled={running || mine}
                 onChange={(e) => onPickRefs(seg, e.target.value)}
-                renderValue={(sel) => (sel.length ? `已选 ${sel.length} 张` : '不用（纯文字生成）')}
-                sx={{ fontSize: 12, minWidth: 152, maxWidth: 210, bgcolor: 'var(--surface)' }}>
+                renderValue={(sel) => (sel.length ? `已选 ${sel.length} 张 · ${manual ? '手动' : '自动'}` : '不用（纯文字生成）')}
+                sx={{ fontSize: 12, minWidth: 152, maxWidth: 214, bgcolor: 'var(--surface)' }}>
                 {REF_GROUPS.map(({ kind, title }) => {
                   const group = refs.filter((r) => (r.kind || '场景') === kind)
                   if (!group.length) return null
@@ -429,7 +429,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
             onChange={handlePromptChange}
             onKeyDown={handlePromptKeyDown}
             onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.target.scrollTop }}
-            placeholder={noPrompt ? '这一镜还没有提示词，去第 4 步补上' : ''}
+            placeholder={noPrompt ? '这一镜还没有提示词，先到上方「分镜提示词」补上' : ''}
             rows={3}
             sx={{
               display: 'block', width: '100%', boxSizing: 'border-box',
@@ -508,7 +508,7 @@ function JobCard({ item, index, job, onStart, onRedo, busy, videoUrl, ready, ref
 
 export default function VideoSection({
   items, jobs, opt, setOpt, onStart, onStartAll, onRedo, busy, pending, msg, kind, videoUrlOf, ready,
-  refImages, shotRefs, onPickRefs, onAutoPick, onAutoPickAll, videoModel,
+  refImages, shotRefs, refsManual, onPickRefs, onAutoPick, onAutoPickAll, videoModel,
   videoPrompts, onPromptChange, onPickRefPath,
 }) {
   const list = Array.isArray(items) ? items : []
@@ -539,17 +539,17 @@ export default function VideoSection({
 
   return (
     <Box>
-      <StepTitle num="5">视频生成</StepTitle>
+      <StepTitle num="07">视频成片</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         按镜头逐条生成 mp4。排队和生成需要时间（一条通常 1～3 分钟），可以离开这个页面，回来会接着查进度。
-        每镜可以把角色设定图、场景图、道具图一起挂上去（第 3 步「参考图」里拖进去的本地图也会出现在这里），
+        每镜会把角色设定图、场景图、道具图按提示词自动挂上（下方「资产库」本地图库里上传的图也会出现在可选列表里），
         每张图都会带着自己的名称传给模型，让它知道哪张图对应哪个人、哪个场景、哪件道具。
       </Typography>
 
       {!withPrompt.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
           <MovieIcon className="floaty" sx={{ fontSize: 40, color: 'var(--muted)', mb: 1 }} />
-          <Typography className="hint-text">还没有可用的提示词，先在第 4 步生成分镜提示词</Typography>
+          <Typography className="hint-text">还没有可用的提示词，先在上方「分镜提示词」生成</Typography>
         </Box>
       ) : (
         <>
@@ -632,6 +632,7 @@ export default function VideoSection({
                 onStart={onStart} onRedo={onRedo}
                 refs={refList}
                 picked={(shotRefs || {})[String(it.seg_no)] || []}
+                manual={!!(refsManual || {})[String(it.seg_no)]}
                 onPickRefs={onPickRefs}
                 onAutoPick={onAutoPick}
                 override={videoPrompts?.[String(it.seg_no)]}

@@ -114,9 +114,9 @@ export default function StoryboardSection({
 
   return (
     <Box>
-      <StepTitle num="4">分镜提示词</StepTitle>
+      <StepTitle num="06">分镜提示词</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
-        把第 1 步拆出的分镜表，逐镜改写成能直接执行的文字分镜脚本。
+        把拆解出的分镜表，逐镜改写成能直接执行的文字分镜脚本。
         {rule === 'seedance25'
           ? '当前「导演脚本」档按 Seedance 2.5 终极导演规范逐镜写：五段固定字段（景别/机位/镜头、主体/动作、场景/光影、风格/画质、配音/音效），合计 280～450 字；先触发再反应、情绪物理化、主体只写短名、台词逐字照搬、只出音效不出配乐。'
           : '当前「标准」档每镜 60～120 字的一段连续描述，速度快、省 token，适合先看整体节奏。'}
@@ -140,7 +140,7 @@ export default function StoryboardSection({
       {!list.length ? (
         <Box className="empty-state" sx={{ py: 5 }}>
           <MovieFilterIcon className="floaty" sx={{ fontSize: 40, color: 'var(--muted)', mb: 1 }} />
-          <Typography className="hint-text">还没有分镜数据，先在第 1 步完成拆解</Typography>
+          <Typography className="hint-text">还没有分镜数据，先在上方「原片与拆解」完成拆解</Typography>
         </Box>
       ) : (
         <>
@@ -199,7 +199,7 @@ export default function StoryboardSection({
       <Msg text={msg} kind={kind} />
       {list.length > 0 && done === list.length && !busy && (
         <Alert severity="info" sx={{ mt: 1.5, py: 0.25, fontSize: 12.5 }}>
-          提示词齐了，去第 5 步「视频生成」按镜头出片。一次全生成会按镜头数计费，建议先用 480p 试一条看效果。
+          提示词齐了，到下方「视频成片」按镜头出片。一次全生成会按镜头数计费，建议先用 480p 试一条看效果。
         </Alert>
       )}
     </Box>

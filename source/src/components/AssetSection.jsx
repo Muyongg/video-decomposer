@@ -265,7 +265,7 @@ export function CharacterViews({
   return (
     <Box>
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onFile} />
-      <StepTitle num="3">人物设定图 · 一张图锁死长相穿搭</StepTitle>
+      <StepTitle num="03">人物设定图 · 一张图锁死长相穿搭</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         每个角色出一张 16:9 横向四宫格：左上全身正面、右上全身正侧面、左下全身背面、右下紧致面部特写；
         纯色中性中灰影棚背景（#808080），四个画面严格等比对齐。
@@ -273,7 +273,7 @@ export function CharacterViews({
 
       {!characters.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
-          <Typography className="hint-text">先完成上一步拆解，这里会出现剧本里的人物</Typography>
+          <Typography className="hint-text">先在上方「原片与拆解」完成拆解，这里会出现剧本里的人物</Typography>
         </Box>
       ) : (
         <>
@@ -463,11 +463,11 @@ export function AssetBlock({
 
   return (
     <Box>
-      <StepTitle num="3">{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
+      <StepTitle num={isScene ? '04' : '05'}>{isScene ? '场景参考图' : '重要道具参考图'}</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         {isScene
-          ? '出图会以「原片画面」为基准还原场景：拆解时已自动为每个场景匹配关键帧，也可以在每个槽位上自己换一帧；把本地图拖到槽位上则直接替代 AI 图。'
-          : '把本地图库里的图拖到下面某个道具槽位上，就能替代 AI 生成的图；空白槽位也可以直接点一下选图上传。'}
+          ? '出图以「原片画面」为基准还原场景：拆解时已自动给每个场景匹配关键帧，可在槽位底部换一帧；点图片右上角「换图」用本地图替换。'
+          : '每个道具槽位右上角可「换图」（上传本地图替换）或删除；空白槽位点一下就能选图，也可以从资产库的本地图库拖进来。'}
       </Typography>
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
@@ -508,7 +508,7 @@ export function AssetBlock({
       {!slots.length ? (
         <Box className="empty-state" sx={{ py: 4 }}>
           <ImageIcon className="floaty" sx={{ fontSize: 36, color: 'var(--muted)', mb: 1 }} />
-          <Typography className="hint-text">还没有{label}数据，先在第 1 步完成拆解</Typography>
+          <Typography className="hint-text">还没有{label}数据，先在上方「原片与拆解」完成拆解</Typography>
         </Box>
       ) : (
         <Box sx={{ display: 'grid', gap: 1.5, mt: 1.5,
@@ -538,6 +538,19 @@ export function AssetBlock({
                       <Box sx={{ fontSize: 11 }}>或点一下选本地图片</Box>
                     </Box>
                   </Box>
+                )}
+
+                {url && (
+                  <Tooltip title="上传本地图替换（原图会被新图替代，可点「改回」撤销本地图覆盖）">
+                    <IconButton size="small" onClick={() => pickFor(s.id)}
+                      sx={{
+                        position: 'absolute', top: 6, right: isScene ? 6 : 36,
+                        bgcolor: 'rgba(255,255,255,.94)', '&:hover': { bgcolor: 'var(--surface)' },
+                        boxShadow: '0 1px 4px rgba(15,23,42,.18)',
+                      }}>
+                      <FileUploadIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
                 )}
 
                 {!isScene && onDelete && (
@@ -641,7 +654,7 @@ export function AssetLibrary({ groups = [], busy, onDelete }) {
 
   return (
     <Box>
-      <StepTitle num="3">资产库 · 本项目所有图片</StepTitle>
+      <StepTitle>资产库 · 本项目所有图片</StepTitle>
       <Typography className="hint-text" sx={{ mb: 1.5 }}>
         人物设定图、场景图、道具图、本地上传的图都汇总在这里，一眼看全；点图看大图，右上角垃圾桶可删除。
         {total > 0 && ` 共 ${total} 张。`}
@@ -661,8 +674,8 @@ export function AssetLibrary({ groups = [], busy, onDelete }) {
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               {(g.items || []).map((it) => (
                 <Box key={g.kind + ':' + it.id} className="lib-card fade-in" sx={{ position: 'relative', width: 132 }}>
-                  <Box component="img" src={assetImageUrl(it.path)} alt={it.name}
-                    onClick={() => setZoom(assetImageUrl(it.path))}
+                  <Box component="img" src={/^(data:|https?:\/\/)/i.test(String(it.path || '')) ? it.path : assetImageUrl(it.path)} alt={it.name}
+                    onClick={() => setZoom(/^(data:|https?:\/\/)/i.test(String(it.path || '')) ? it.path : assetImageUrl(it.path))}
                     sx={{
                       width: '100%', aspectRatio: '1/1', objectFit: 'cover', borderRadius: 2,
                       cursor: 'zoom-in', bgcolor: 'var(--surface-soft)', border: '1px solid var(--line)',

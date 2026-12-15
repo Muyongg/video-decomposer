@@ -118,8 +118,10 @@ body {
 }
 .tool-step.is-active .tool-step-id, .tool-step.is-done .tool-step-id { color: var(--accent); }
 .tool-step-label { font-size: 12px; white-space: nowrap; }
-.tool-step-state { width: 13px; height: 13px; display: grid; place-items: center; color: var(--accent); flex: none; }
+.tool-step-state { min-width: 13px; height: 13px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; color: var(--accent); flex: none; }
 .tool-step-cur { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.tool-step-badge { font-size: 10px; line-height: 1; color: var(--muted); white-space: nowrap; letter-spacing: .1px; }
+.tool-step.is-active .tool-step-badge { color: var(--accent); font-weight: 600; }
 .tool-step-link { width: 14px; height: 1px; background: var(--line); flex: none; }
 
 .panel {
@@ -364,7 +366,8 @@ body {
   .tool-step { padding: 6px 7px; gap: 5px; }
   .tool-step-id { font-size: 10px; letter-spacing: 0; }
   .tool-step-label { font-size: 11px; }
-  .tool-step-state { width: 11px; height: 11px; }
+  .tool-step-state { height: 11px; min-width: 11px; }
+  .tool-step-badge { font-size: 9px; }
   .tool-step-link { width: 8px; }
   .panel { border-radius: 12px; }
   .result-surface { border-radius: 8px; }
@@ -377,4 +380,88 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: .001ms !important;
   }
+}
+
+/* ---------- 单页工作台（方案二）：左导航 + 中栏流水线 + 右检查器 ---------- */
+.ws-header { background: var(--surface); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.ws-body { padding-top: 16px; padding-bottom: 32px; }
+.ws-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+
+.ws-nav {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.ws-nav-title { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--muted); padding: 2px 8px 0; }
+.ws-nav-list { display: flex; flex-direction: column; gap: 2px; }
+.ws-nav-item {
+  appearance: none; border: 0; background: transparent; font: inherit; cursor: pointer;
+  text-align: left; display: flex; align-items: center; gap: 8px;
+  padding: 7px 8px; border-radius: 8px; color: var(--muted);
+  transition: background-color .15s ease, color .15s ease;
+}
+.ws-nav-item:hover:not(:disabled) { background: var(--surface-soft); color: var(--ink); }
+.ws-nav-item:disabled { cursor: not-allowed; opacity: .5; }
+.ws-nav-item.is-active { background: var(--accent-soft); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent); }
+.ws-nav-idx { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--muted); flex: none; min-width: 18px; }
+.ws-nav-label { font-size: 12.5px; flex: 1; white-space: nowrap; }
+.ws-nav-state { font-size: 10.5px; color: var(--muted); flex: none; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.ws-nav-item.is-done .ws-nav-idx, .ws-nav-item.is-done .ws-nav-state { color: var(--accent); }
+.ws-nav-item.is-active .ws-nav-state { color: var(--accent); font-weight: 600; }
+.ws-nav-sep { height: 1px; background: var(--line); margin: 4px 4px; }
+.ws-nav-foot { font-size: 11px; line-height: 1.65; color: var(--muted); padding: 6px 6px 2px; border-top: 1px dashed var(--line); }
+
+.ws-section { scroll-margin-top: 76px; }
+.ws-section-next { display: flex; justify-content: flex-end; margin-top: 14px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.ws-busy { position: sticky; top: 12px; z-index: 10; margin-bottom: 12px; }
+
+.ws-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 13px; box-shadow: var(--shadow-sm); margin-bottom: 12px;
+}
+.ws-card-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.ws-cost-mobile { margin-bottom: 12px; }
+.ws-inspect { display: none; flex-direction: column; }
+
+.ws-roadmap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.ws-roadmap-item {
+  display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px;
+  border: 1px dashed var(--line); border-radius: 10px; background: var(--surface-soft); opacity: .82;
+}
+.ws-jobdock { position: fixed; right: 14px; bottom: 14px; z-index: 25; }
+
+@media (min-width: 900px) {
+  .ws-grid { grid-template-columns: 196px minmax(0, 1fr); gap: 18px; }
+  .ws-nav { position: sticky; top: 14px; }
+  .ws-section { scroll-margin-top: 18px; }
+  .ws-busy { top: 12px; }
+}
+@media (min-width: 1280px) {
+  .ws-grid { grid-template-columns: 200px minmax(0, 1fr) 256px; gap: 20px; }
+  .ws-inspect {
+    display: flex; position: sticky; top: 14px;
+    max-height: calc(100vh - 28px); overflow-y: auto; scrollbar-width: thin;
+    padding-right: 2px;
+  }
+  .ws-inspect::-webkit-scrollbar { width: 5px; }
+  .ws-cost-mobile { display: none; }
+  .ws-jobdock { display: none; }
+}
+@media (max-width: 899.98px) {
+  .ws-body { padding-top: 10px; }
+  .ws-nav {
+    position: sticky; top: 0; z-index: 22; flex-direction: row; align-items: center;
+    overflow-x: auto; gap: 4px; padding: 6px; margin: 0 -4px;
+    border-radius: 0 0 12px 12px; background: var(--footer-bg);
+    backdrop-filter: blur(10px); scrollbar-width: none;
+  }
+  .ws-nav::-webkit-scrollbar { display: none; }
+  .ws-nav-title, .ws-nav-foot, .ws-nav-sep { display: none; }
+  .ws-nav-list { flex-direction: row; gap: 4px; }
+  .ws-nav-item { flex: 0 0 auto; padding: 6px 9px; gap: 5px; }
+  .ws-nav-item.is-active { box-shadow: inset 0 -2px 0 var(--accent); }
+  .ws-nav-label { font-size: 12px; }
+  .ws-nav-state { font-size: 10px; }
+  .ws-section { scroll-margin-top: 58px; }
+  .ws-busy { top: 52px; }
 }

@@ -40,7 +40,7 @@ export function Msg({ text, kind }) {
 }
 
 export function StepTitle({ num, children }) {
-  return <Box className="panel-title"><span className="panel-num">{num}</span>{children}</Box>
+  return <Box className="panel-title">{num ? <span className="panel-num">{num}</span> : null}{children}</Box>
 }
 
 export function ResultTable({ rows }) {

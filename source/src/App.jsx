@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import {
-  Box, Container, Typography, Tabs, Tab, Button, Snackbar, Alert,
-  LinearProgress, Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
-  FormControlLabel, Checkbox, Select, MenuItem,
+  Box, Container, Typography, Button, Snackbar, Alert,
+  Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
+  FormControlLabel, Checkbox, Select, MenuItem, Popover,
 } from '@mui/material'
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
+import TaskAltIcon from '@mui/icons-material/TaskAlt'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import HistoryIcon from '@mui/icons-material/History'
 import EditIcon from '@mui/icons-material/Edit'
@@ -39,7 +41,36 @@ import {
 } from './core/constants.js'
 import { useAppTheme } from './core/theme.jsx'
 
-const STEPS = ['上传并拆解', '拆解结果', '参考图', '分镜提示词', '视频生成']
+// 单页工作台：左侧目录 / 中栏流水线 / 右检查器共用这一份环节表
+const NAV_ITEMS = [
+  { id: 'source', num: '01', label: '原片与拆解', desc: '上传要复刻的视频，接入 AI 逐镜拆解成剧本、人物、场景与道具清单', needsResult: false },
+  { id: 'result', num: '02', label: '拆解结果', desc: '逐镜解析（机位 / 站位 / 动作 / 台词 / 光影）与完整文字剧本；人物描述可就地改', needsResult: true },
+  { id: 'char', num: '03', label: '人物设定图', desc: '每个角色一张 16:9 四宫格设定图，锁住长相与穿搭；跑偏可在补充要求里纠正', needsResult: true },
+  { id: 'scene', num: '04', label: '场景参考图', desc: '按原片关键帧还原场景；点槽位上的「换图」或拖本地图即可替换', needsResult: true },
+  { id: 'prop', num: '05', label: '道具参考图', desc: '重要道具参考图；同样可上传本地图替换或删除多余道具', needsResult: true },
+  { id: 'storyboard', num: '06', label: '分镜提示词', desc: '把分镜表逐镜改写成可执行的视频提示词；可逐条改、单镜重生成后保存', needsResult: true },
+  { id: 'video', num: '07', label: '视频成片', desc: '按镜头自动匹配参考图并生成视频；排队、失败重试都在这里和右侧作业里看', needsResult: true },
+  { id: 'library', num: '库', label: '资产库', desc: '本项目所有图片资产（人物设定图 / 场景 / 道具 / 本地图）汇总与本地图库', needsResult: true, util: true },
+]
+const PIPE_ITEMS = NAV_ITEMS.filter((x) => !x.util)
+const NEXT_OF = Object.fromEntries(PIPE_ITEMS.map((x, i, a) => [x.id, a[i + 1] || null]))
+const CLIP_STATE_TEXT = { queued: '排队中', running: '生成中', succeeded: '已完成', failed: '失败', expired: '已超时', cancelled: '已取消' }
+
+// 中栏里的每个环节都是一张独立卡片，底部带「下一节」快捷入口
+function SectionCard({ id, children, nextLabel, onNext }) {
+  return (
+    <Box component="section" id={`sec-${id}`} className="ws-section panel" sx={{ p: { xs: 2, sm: 2.75 }, mb: 2.25 }}>
+      {children}
+      {nextLabel && (
+        <Box className="ws-section-next">
+          <Button size="small" variant="text" endIcon={<ArrowDownwardIcon sx={{ fontSize: 16 }} />} onClick={onNext}>
+            下一节：{nextLabel}
+          </Button>
+        </Box>
+      )}
+    </Box>
+  )
+}
 
 const StatusDot = ({ on }) => on ? (
   <Box sx={{ position: 'absolute', top: -3, right: -3, width: 6, height: 6, borderRadius: '50%',
@@ -286,9 +317,8 @@ function useCountUp(target, dur = 620) {
 
 export default function App() {
   const { mode, toggleMode } = useAppTheme()
-  const [active, setActive] = useState(0)
+  const [focusSec, setFocusSec] = useState('source') // 左导航 / 右检查器当前聚焦的环节 id
   const [done, setDone] = useState({})
-  const [refTab, setRefTab] = useState('char') // 参考图子标签：char 人物 / scene 场景 / prop 道具 / lib 资产库
   const [assetLib, setAssetLib] = useState({ groups: [], total: 0 })
   const [videos, setVideos] = useState([])
   const [selected, setSelected] = useState('')
@@ -365,6 +395,10 @@ export default function App() {
   const [refImages, setRefImages] = useState([])
   const [shotRefs, setShotRefs] = useState({})
   const [videoPrompts, setVideoPrompts] = useState({}) // 第 5 步逐镜覆盖的提示词（改了就按改的生成，不改沿用第 4 步）
+  const [refsManual, setRefsManual] = useState({}) // { [seg]: true } 手动选过参考图的镜头，自动匹配不再覆盖它
+  const [showJobs, setShowJobs] = useState(false) // 底部「作业」弹层
+  const jobBtnRef = useRef(null)
+  const demoRef = useRef(false) // 演示数据态：别让接口返回的空资产把演示图盖掉
   const [videoOpt, setVideoOpt] = useState({ ratio: '16:9', resolution: '720p', watermark: false, audio: true })
   const [videoState, setVideoState] = useState({ msg: '', kind: '' })
   const [confirmRunAll, setConfirmRunAll] = useState(false)
@@ -531,11 +565,13 @@ export default function App() {
     </Box>
   )
   const markDone = (step) => setDone((s) => ({ ...s, [step]: true }))
-  // 手动翻步骤时回到顶部：合并后第 1 步很长，不滚回顶部会停在半页
-  const changeStep = (i) => {
-    const next = Math.max(0, Math.min(STEPS.length - 1, i))
-    setActive(next)
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { window.scrollTo(0, 0) }
+  // 跳到某个环节：等一帧让区块挂载好再滚（有 result 才出现的区块也能立刻跳到位）
+  const goSection = (id) => {
+    setFocusSec(id)
+    setTimeout(() => {
+      const el = document.getElementById(`sec-${id}`)
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 40)
   }
   const setStage = (kind) => { setBusy(true); setBusyKind(kind); setBusyNote('') }
   const clearStage = () => { setBusy(false); setBusyKind('idle'); setBusyNote('') }
@@ -580,6 +616,7 @@ export default function App() {
 
   // 载入演示数据，查看各步骤样式
   const loadDemo = () => {
+    demoRef.current = true
     setCfg((c) => ({ ...c, skill: DEMO.skill.id }))
     setResult(DEMO.result)
     setResultText(DEMO.text_report)
@@ -600,6 +637,16 @@ export default function App() {
     })
     setCharViews(demoViews)
     setCharState({ msg: '演示数据：3 个角色的设定图已生成', kind: 'ok' })
+    // 演示资产库：让「展开资产库」里也有内容可看
+    const demoLibItems = (obj, nameOf) => Object.entries(obj).map(([id, path]) => ({ id, name: nameOf ? nameOf(id) : id, path }))
+    setAssetLib({
+      total: 9,
+      groups: [
+        { kind: 'char', label: '人物设定图', items: demoLibItems(Object.fromEntries(Object.entries(demoViews).map(([id, v]) => [id, v.images.sheet])), (id) => demoViews[id]?.name || id) },
+        { kind: 'scene', label: '场景参考图', items: demoLibItems(DEMO.images.scenes) },
+        { kind: 'prop', label: '道具参考图', items: demoLibItems(DEMO.images.props) },
+      ],
+    })
     setSceneState({ msg: '演示数据：场景参考图完成（3 张，16:9）', kind: 'ok', prompts: null, images: DEMO.images.scenes, ratio: '16:9' })
     setPropState({ msg: '演示数据：道具参考图完成（3 张，1:1）', kind: 'ok', prompts: null, images: DEMO.images.props, ratio: '1:1' })
     // 演示分镜提示词：按分镜表逐镜拼出一份可直接看的成品
@@ -618,7 +665,7 @@ export default function App() {
     setClipJobs({})
     // 演示数据只标「已拿到拆解结果」，不假装后面每一步都真实跑过
     setDone({ 0: true, 1: true })
-    setActive(1)
+    goSection('result')
     notify('已载入演示数据：仅用于预览界面，不会写入任何记录')
   }
 
@@ -676,7 +723,7 @@ export default function App() {
       const { data } = await doDecompose()
       setMsg(`解析完成：识别出 ${data.shots || 0} 个镜头，已取 ${data.frames || 0} 张代表画面。`)
       setKind('ok')
-      setActive(1)
+      goSection('result')
       notify('拆解完成，结果已生成')
     } catch (e) {
       setMsg(`拆解失败：${e.message}`); setKind('err')
@@ -878,9 +925,14 @@ export default function App() {
     }
   }, [])
 
+  // 有拆解结果就先把分镜表 / 已存提示词读回来，步骤轨道上的「缺 N 镜」才准
+  useEffect(() => {
+    if (result && !sbItems.length) loadSb()
+  }, [result, sbItems.length, loadSb])
+
   const handleGenSb = async (segNo = 0) => {
     if (!cfg.apiKey.trim()) { setSbState({ msg: '请先在顶部「剧本模型」里填好 API Key', kind: 'err' }); return }
-    if (!sbItems.length) { setSbState({ msg: '还没有分镜数据，先在第 1 步完成拆解', kind: 'err' }); return }
+    if (!sbItems.length) { setSbState({ msg: '还没有分镜数据，先在上方「原片与拆解」完成拆解', kind: 'err' }); return }
     setSbBusy(true)
     setSbBusyId(segNo || 0)
     setSbState({ msg: segNo ? `正在重新生成第 ${segNo} 镜…` : `正在逐镜生成 ${sbItems.length} 条提示词，请稍候…`, kind: '' })
@@ -1016,7 +1068,11 @@ export default function App() {
       }
       return { path: p, kind: r.kind || '', role: r.role || '参考', name: r.name || r.id || '' }
     }
-    const refPaths = new Set(shotRefs[seg] || [])
+    const refPaths = new Set((shotRefs[seg] || []).filter((p) => typeof p === 'string' && p))
+    // 没手动选过、也还没被自动填上的镜头：提交前现按提示词匹配一次，不靠界面状态碰运气
+    if (!Object.prototype.hasOwnProperty.call(shotRefs, seg)) {
+      for (const m of matchRefs({ ...it, prompt }, refImages)) refPaths.add(m.path)
+    }
     // @引用图片（含本地图和外链 URL）合入视频请求并按路径去重
     for (const matched of referenced) refPaths.add(matched.path || matched.url)
     return {
@@ -1035,15 +1091,19 @@ export default function App() {
   const changeVideoPrompt = (seg, v) => setVideoPrompts((m) => ({ ...m, [String(seg)]: v }))
 
   const handlePickRefs = (seg, arr) => {
+    // 手动改过就记下来，之后提示词再变也不覆盖这一镜的选择
+    setRefsManual((m) => ({ ...m, [String(seg)]: true }))
     setShotRefs((m) => ({ ...m, [String(seg)]: Array.isArray(arr) ? arr : [] }))
   }
 
   const handleAutoPick = (seg) => {
     const it = sbItems.find((x) => Number(x.seg_no) === Number(seg))
     const m = it ? matchRefs(it, refImages) : []
-    setShotRefs((p) => ({ ...p, [String(seg)]: m }))
-    setVideoState(m.length
-      ? { msg: `第 ${seg} 镜已按提示词匹配 ${m.length} 张参考图（带名称一并提交）`, kind: 'ok' }
+    const paths = m.map((r) => r.path)
+    setRefsManual((manual) => { const n = { ...manual }; delete n[String(seg)]; return n })
+    setShotRefs((p) => ({ ...p, [String(seg)]: paths }))
+    setVideoState(paths.length
+      ? { msg: `第 ${seg} 镜已按提示词匹配 ${paths.length} 张参考图（带名称一并提交）`, kind: 'ok' }
       : { msg: `第 ${seg} 镜的提示词里没出现素材名称，可以手动勾选`, kind: 'err' })
   }
 
@@ -1051,10 +1111,11 @@ export default function App() {
     const next = {}
     let n = 0
     for (const it of sbItems) {
-      const m = matchRefs(it, refImages)
+      const m = matchRefs(it, refImages).map((r) => r.path)
       if (m.length) n++
       next[String(it.seg_no)] = m
     }
+    setRefsManual({})
     setShotRefs(next)
     setVideoState({ msg: `已按提示词给 ${n} 个镜头挂上参考图，每镜还能手动调整`, kind: n ? 'ok' : 'err' })
   }
@@ -1131,12 +1192,7 @@ export default function App() {
     await handleClipStart(segNo)
   }
 
-  // 进入分镜 / 视频步骤时按需加载已保存的提示词
-  useEffect(() => {
-    if (active >= 3 && !sbItems.length) loadSb()
-  }, [active, sbItems.length, loadSb])
-
-  // ---------- 本地图库 & 参考图指派（第 3 步「参考图」） ----------
+  // ---------- 本地图库 & 参考图指派（参考图环节） ----------
   const refreshLocalRefs = async () => {
     try { const d = await listLocalRefs(); setLocalRefs(d.images || []) } catch { /* 静默 */ }
   }
@@ -1212,6 +1268,7 @@ export default function App() {
   }
 
   const reloadAssets = async (kind) => {
+    if (demoRef.current) return // 演示数据态下不拿真实会话的空资产覆盖
     const d = await getAssets(kind).catch(() => ({ items: {} }))
     const imgs = {}
     const meta = {}
@@ -1265,6 +1322,7 @@ export default function App() {
 
   // 资产库：拉取本项目所有图片资产汇总
   const refreshAssetLib = async () => {
+    if (demoRef.current) return
     try { const d = await getAssetLibrary(); setAssetLib({ groups: d.groups || [], total: d.total || 0 }) } catch { /* 静默 */ }
   }
   const handleDeleteAsset = async (kind, id) => {
@@ -1287,19 +1345,21 @@ export default function App() {
     } catch (e) { notify(`删除失败：${e.message}`, 'error') }
   }
 
-  // 进入「参考图」步骤时，按子标签把已生成的和已被本地图覆盖的资产读回来
+  // 进页面就把资产状态读回来：步骤轨道上的「缺 N 张」和资产库计数不用等切到第 3 步
   useEffect(() => {
-    if (active !== 2) return
-    if (refTab === 'scene') reloadAssets('scenes')
-    if (refTab === 'prop') reloadAssets('props')
-    if (refTab === 'lib') refreshAssetLib()
-  }, [active, refTab])
+    reloadAssets('scenes')
+    reloadAssets('props')
+    refreshAssetLib()
+  }, [])
 
-  // 进入「参考图」步骤的场景子标签时拉一次原片关键帧，供场景图当参考
+  // 拆解结果变化时：把资产状态和原片关键帧读回来（人物 / 场景 / 道具 / 分镜同页常驻）
   useEffect(() => {
-    if (active !== 2 || refTab !== 'scene') return
+    if (!result) return
+    reloadAssets('scenes')
+    reloadAssets('props')
+    refreshAssetLib()
     getFrames().then((d) => setFrames(d.frames || [])).catch(() => {})
-  }, [active, refTab])
+  }, [result])
 
   // 拆解结果里每个场景都带了「最能代表它的关键帧序号」，据此预选原片画面
   useEffect(() => {
@@ -1323,14 +1383,14 @@ export default function App() {
     })
   }, [frames, result])
 
-  // 进入第 5 步时拉一次可用参考图（含已指派的本地图覆盖）
+  // 拉一次可用参考图（含已指派的本地图覆盖），视频成片环节用来自动挂参考图
   useEffect(() => {
-    if (active !== 4 || refImages.length) return
+    if (refImages.length) return
     getRefImages().then((d) => {
       const ai = (d.images || []).map((r) => ({ ...r, role: r.role || '参考' }))
       setRefImages(ai)
     }).catch(() => {})
-  }, [active, refImages.length])
+  }, [refImages.length])
 
   const refreshRefImages = async () => {
     try {
@@ -1340,37 +1400,49 @@ export default function App() {
     } catch { /* 静默 */ }
   }
 
-  // 素材清单到手后按提示词自动预填一次（手动改过的镜头不覆盖）
+  // 按提示词自动匹配参考图：手动选过的镜头不动，其余跟着提示词 / 素材变化自动重算
   useEffect(() => {
-    if (active !== 4 || !refImages.length || !sbItems.length) return
+    if (!refImages.length || !sbItems.length) return
     setShotRefs((prev) => {
       const next = { ...prev }
       let changed = false
       for (const it of sbItems) {
         const k = String(it.seg_no)
-        if (Object.prototype.hasOwnProperty.call(prev, k)) continue
-        const m = matchRefs(it, refImages)
-        if (m.length) { next[k] = m; changed = true }
+        if (refsManual[k]) continue
+        const prompt = (videoPrompts[k] || '').trim() || String(it.prompt || '')
+        const m = matchRefs({ ...it, prompt }, refImages).map((r) => r.path)
+        const cur = Array.isArray(prev[k]) ? prev[k] : []
+        const same = cur.length === m.length && cur.every((p, i) => p === m[i])
+        if (!same) {
+          if (m.length) next[k] = m
+          else delete next[k]
+          changed = true
+        }
       }
       return changed ? next : prev
     })
-  }, [active, refImages, sbItems])
+  }, [refImages, sbItems, videoPrompts, refsManual])
 
-  // 第 5 步停留期间持续查询视频任务（排队 / 生成中都需要刷新）
+  const clipJobValues = Object.values(clipJobs || {})
+  const clipRunningN = clipJobValues.filter((j) => j.status === 'queued' || j.status === 'running').length
+  const clipOkN = clipJobValues.filter((j) => j.status === 'succeeded').length
+  const clipFailN = clipJobValues.filter((j) => ['failed', 'expired', 'cancelled'].includes(j.status)).length
+  const hasAnyKey = !!(cfg.apiKey.trim() || cfg.imageApiKey.trim() || cfg.videoApiKey.trim())
+
+  // 视频任务轮询上提到全局：不管停在哪一步，排队 / 生成中的任务都会续上
   useEffect(() => {
-    if (active !== 4) return undefined
-    let alive = true
-    const tick = () => { if (alive) pollOnce() }
-    tick()
-    const id = setInterval(tick, 6000)
-    return () => { alive = false; clearInterval(id) }
-  }, [active, pollOnce])
+    if (!hasAnyKey) return undefined
+    pollOnce()
+    if (!clipPending && !clipRunningN) return undefined
+    const id = setInterval(pollOnce, 6000)
+    return () => clearInterval(id)
+  }, [hasAnyKey, clipPending, clipRunningN, pollOnce])
 
   // 一键全流程按钮：先说明为什么不能点，能点时说清会发生什么
   const runAllBlocked = busy
     ? '正在执行，等这一轮跑完'
     : !selected
-      ? '先在第一步上传视频'
+      ? '先在上方「原片与拆解」上传视频'
       : !cfg.apiKey.trim()
         ? '先在「剧本模型」里填好 API Key'
         : ''
@@ -1387,12 +1459,12 @@ export default function App() {
       const scenes = Array.isArray(data?.result?.scenes) ? data.result.scenes : []
       const props = Array.isArray(data?.result?.props) ? data.result.props : []
       pushLog(`✓ 拆解完成，识别 ${chars.length} 个人物`)
-      setActive(1)
+      goSection('result')
       await new Promise((r) => setTimeout(r, 300))
 
       if (chars.length) {
         pushLog(`② 生成人物设定图（共 ${chars.length} 个角色）…`)
-        setActive(2)
+        goSection('char')
         for (let i = 0; i < chars.length; i++) {
           const c = chars[i]
           setCharId(c.char_id)
@@ -1410,33 +1482,33 @@ export default function App() {
 
       if (scenes.length) {
         pushLog('③ 生成场景参考图…')
+        goSection('scene')
         const sn = await doAsset('scenes', assetRatio.scenes)
         pushLog(`✓ 场景参考图完成（${sn} 张）`)
       } else {
         pushLog('③ 没有场景，跳过场景图')
       }
-      setActive(2); setRefTab('scene')
       await new Promise((r) => setTimeout(r, 300))
 
       if (props.length) {
         pushLog('④ 生成道具参考图…')
+        goSection('prop')
         const pn = await doAsset('props', assetRatio.props)
         pushLog(`✓ 道具参考图完成（${pn} 张）`)
       } else {
         pushLog('④ 没有道具，跳过道具图')
       }
-      setActive(2); setRefTab('prop')
       await new Promise((r) => setTimeout(r, 300))
 
       pushLog('⑤ 生成分镜提示词…')
-      setActive(3)
+      goSection('storyboard')
       const sbStarted = await genStoryboardPrompts({ ...apiPayload(), model: cfg.model.trim(), style: sbStyle, rule: sbRule })
       const sb = sbStarted.async ? await waitJob('sb:all', '生成分镜提示词') : sbStarted
       setSbItems(sb.items || [])
       markDone(3)
       pushLog(`✓ 分镜提示词完成（${(sb.items || []).length} 条）`)
 
-      pushLog('全部完成，去第 5 步可以按镜头出视频')
+      pushLog('全部完成，到下方「视频成片」可以按镜头出视频')
       notify('全流程完成：拆解 + 参考图 + 分镜提示词')
     } catch (e) {
       pushLog(`✗ 失败：${e.message}`)
@@ -1470,320 +1542,580 @@ export default function App() {
     }
   }
 
-  const renderStep = () => {
-    switch (active) {
-      case 0:
-        return (
-          <Box>
-            <UploadSection videos={videos} setVideos={setVideos} selected={selected}
-              setSelected={setSelected} onUploaded={handleUploaded} busy={busy} />
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, my: 2.5 }}>
-              <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
-              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                视频就绪后，接着接入 AI 拆解
-              </Typography>
-              <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
-            </Box>
-            <DecomposeSection videos={videos} selected={selected} setSelected={setSelected}
-              cfg={cfg} setCfg={setCfg} onDecompose={handleDecompose} busy={busy} msg={msg} kind={kind}
-              apiConfigured={!!cfg.apiKey.trim()}
-              onOpenConfig={() => openConfig()} />
-          </Box>
-        )
-      case 1:
-        return <ResultSection result={result} text={resultText} tab={tab} setTab={setTab}
-          onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
-          onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta}
-          onSaveCharacter={handleSaveCharacter} />
-      case 2: {
-        const refTabs = [
-          { key: 'char', label: `人物${characters.length ? `（${characters.length}）` : ''}` },
-          { key: 'scene', label: `场景${(result?.scenes || []).length ? `（${(result?.scenes || []).length}）` : ''}` },
-          { key: 'prop', label: `道具${(result?.props || []).length ? `（${(result?.props || []).length}）` : ''}` },
-          { key: 'lib', label: `资产库${assetLib.total ? `（${assetLib.total}）` : ''}` },
-        ]
-        return (
-          <Box>
-            <Tabs value={refTab} onChange={(e, v) => setRefTab(v)} sx={{ mb: 2, borderBottom: '1px solid var(--line)' }}>
-              {refTabs.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
-            </Tabs>
-            {refTab === 'char' && (
-              <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
-                onGenOne={handleCharViews} onGenAll={handleGenAllChars}
-                busy={busy} busyId={charBusyId} state={charState} generated={charViews}
-                extras={charExtras} onExtraChange={setCharExtraLocal}
-                onExtraCommit={commitCharExtra} onExtraAll={applyExtraToAll}
-                onReplace={replaceCharImage} />
-            )}
-            {refTab === 'scene' && (
-              <>
-                <LocalGallery images={localRefs} busy={galBusy}
-                  onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-                  hint="拖一张场景图到下面某个场景槽位上，就用它替代 AI 生成的图（原图保留）" />
-                <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
-                  items={result?.scenes} meta={assetMeta.scenes}
-                  frames={frames} frameOf={sceneFrames}
-                  onPickFrame={(id, path) => setSceneFrames((m) => ({ ...m, [id]: path }))}
-                  onDropRef={(id, path) => handleAssign('scenes', id, path)}
-                  onClearRef={(id) => handleClearAssign('scenes', id)}
-                  onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}
-                  ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
-              </>
-            )}
-            {refTab === 'prop' && (
-              <>
-                <LocalGallery images={localRefs} busy={galBusy}
-                  onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
-                  hint="拖一张道具图到下面某个道具槽位上，就用它替代 AI 生成的图（原图保留）" />
-                <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
-                  items={result?.props} meta={assetMeta.props}
-                  onDropRef={(id, path) => handleAssign('props', id, path)}
-                  onClearRef={(id) => handleClearAssign('props', id)}
-                  onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
-                  onDelete={handleDeleteProp}
-                  ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
-              </>
-            )}
-            {refTab === 'lib' && (
-              <AssetLibrary groups={assetLib.groups} busy={busy} onDelete={handleDeleteAsset} />
-            )}
-          </Box>
-        )
-      }
-      case 3:
-        return <StoryboardSection
-          items={sbItems} style={sbStyle} setStyle={setSbStyle}
-          rule={sbRule} setRule={setSbRule}
-          busy={sbBusy} busyId={sbBusyId}
-          meta={sbMeta}
-          onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
-          onSave={handleSbSave} onCopy={copy}
-          msg={sbState.msg} kind={sbState.kind} />
-      case 4:
-        return <VideoSection
-          items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
-          onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
-          busy={clipBusy} pending={clipPending}
-          refImages={refImages} shotRefs={shotRefs}
-          onPickRefs={handlePickRefs}
-          onAutoPick={handleAutoPick}
-          onAutoPickAll={handleAutoPickAll}
-          msg={videoState.msg} kind={videoState.kind}
-          ready={!!cfg.apiKey.trim()}
-          videoModel={cfg.videoModel.trim()}
-          videoPrompts={videoPrompts}
-          onPromptChange={changeVideoPrompt}
-          videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />
-      default: return null
-    }
+  // ---- 各环节就绪状态：左导航、检查器、区块内共用 ----
+  const charTotal = characters.length
+  const charDoneN = characters.filter((c) => {
+    const g = charViews[c.char_id]
+    return !!(g?.images && Object.keys(g.images).length)
+  }).length
+  const sceneIds = (result?.scenes || []).map((it, i) => String(it.scene_id || it.name || `S${String(i + 1).padStart(2, '0')}`))
+  const propIds = (result?.props || []).map((it, i) => String(it.prop_id || it.name || `P${String(i + 1).padStart(2, '0')}`))
+  const statOf = (ids, imgs) => {
+    const list = ids.length ? ids : Object.keys(imgs || {})
+    const done = list.filter((id) => (imgs || {})[id]).length
+    return { total: list.length, done, missing: list.length - done }
+  }
+  const sceneStat = statOf(sceneIds, sceneState.images)
+  const propStat = statOf(propIds, propState.images)
+  const sbTotal = sbItems.length
+  const sbMissing = sbItems.filter((it) => !String(it.prompt || '').trim()).length
+  const shotTotal = sbTotal - sbMissing
+  const clipDoneN = sbItems.filter((it) => clipJobs?.[String(it.seg_no)]?.status === 'succeeded').length
+  const runAllBusy = busy && busyKind === 'all'
+
+  const secInfo = {
+    source: {
+      done: !!result,
+      badge: result ? '已拆解' : (selected ? '待拆解' : '待上传'),
+    },
+    result: {
+      done: !!result,
+      badge: result ? '已完成' : '待解锁',
+    },
+    char: {
+      done: charTotal > 0 && charDoneN === charTotal,
+      badge: charTotal - charDoneN > 0 ? `缺 ${charTotal - charDoneN} 个` : (charTotal ? '已就绪' : '无人物'),
+    },
+    scene: {
+      done: sceneStat.total > 0 && sceneStat.missing === 0,
+      badge: sceneStat.missing ? `缺 ${sceneStat.missing} 张` : (sceneStat.total ? '已就绪' : '无场景'),
+    },
+    prop: {
+      done: propStat.total > 0 && propStat.missing === 0,
+      badge: propStat.missing ? `缺 ${propStat.missing} 张` : (propStat.total ? '已就绪' : '无道具'),
+    },
+    storyboard: {
+      done: sbTotal > 0 && sbMissing === 0,
+      badge: !sbTotal ? '待生成' : sbMissing ? `缺 ${sbMissing} 镜` : '已就绪',
+    },
+    video: {
+      done: shotTotal > 0 && clipDoneN >= shotTotal,
+      badge: !shotTotal ? '待提示词' : clipDoneN >= shotTotal ? '全部出片' : `${clipDoneN}/${shotTotal}`,
+    },
+    library: {
+      done: assetLib.total > 0,
+      badge: assetLib.total ? `${assetLib.total} 张` : '空',
+    },
   }
 
-  return (
-    <Box className="app-shell" sx={{ minHeight: '100vh', py: { xs: 1.5, sm: 2.5 }, px: { xs: 1, sm: 2 } }}>
-      <Container maxWidth="lg">
-        {/* 标题行 */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 } }}>
-            <Box sx={{ width: 38, height: 38, borderRadius: 2, display: 'grid', placeItems: 'center',
-              background: 'linear-gradient(135deg,var(--accent),var(--accent-strong))', color: 'var(--surface)', fontSize: 19, fontWeight: 700 }}>影</Box>
-            <Box>
-              <Typography sx={{ fontSize: { xs: 16, sm: 18 }, fontWeight: 700, lineHeight: 1.3 }}>爆款视频拆解工具</Typography>
-              <Typography sx={{ fontSize: 11, color: 'text.secondary', display: { xs: 'none', sm: 'block' } }}>上传 → 拆解 → 参考图，一步步完成</Typography>
-            </Box>
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-            <Tooltip arrow title={runAllTip}>
-              <span>
-                <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />}
-                  className="btn-lift" disabled={!!runAllBlocked}
-                  onClick={() => setConfirmRunAll(true)}
-                  sx={{ whiteSpace: 'nowrap', px: 2, borderRadius: 2 }}>
-                  一键生成全部
+  // 人物 / 场景 / 道具 / 分镜 / 成片 的逐项明细（给右侧检查器用）
+  const charItems = characters.map((c) => {
+    const g = charViews[c.char_id]
+    const has = !!(g?.images && Object.keys(g.images).length)
+    const working = busy && charBusyId === c.char_id
+    return { id: c.char_id, label: c.name || c.char_id, state: has ? 'ok' : working ? 'warn' : 'todo', text: has ? '已出图' : working ? '生成中…' : '待生成' }
+  })
+  const sceneItems = sceneIds.map((id) => {
+    const has = !!(sceneState.images || {})[id]
+    const working = !has && busy && busyKind === 'scenes'
+    return { id, label: id, state: has ? 'ok' : working ? 'warn' : 'todo', text: has ? '已就绪' : working ? '生成中…' : '待生成' }
+  })
+  const propItems = propIds.map((id) => {
+    const has = !!(propState.images || {})[id]
+    const working = !has && busy && busyKind === 'props'
+    return { id, label: id, state: has ? 'ok' : working ? 'warn' : 'todo', text: has ? '已就绪' : working ? '生成中…' : '待生成' }
+  })
+  const sbDetail = sbItems.map((it) => {
+    const has = !!String(it.prompt || '').trim()
+    return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: has ? 'ok' : 'todo', text: has ? '已有提示词' : '缺提示词' }
+  })
+  const clipDetail = sbItems.map((it) => {
+    const k = String(it.seg_no)
+    const st = clipJobs?.[k]?.status || ''
+    const hasPrompt = !!((videoPrompts[k] || '').trim() || String(it.prompt || '').trim())
+    if (!hasPrompt) return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: 'todo', text: '待提示词' }
+    if (st === 'succeeded') return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: 'ok', text: '已完成' }
+    if (st === 'queued' || st === 'running') return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: 'warn', text: CLIP_STATE_TEXT[st] }
+    if (st === 'failed' || st === 'expired' || st === 'cancelled') return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: 'err', text: CLIP_STATE_TEXT[st] }
+    return { id: it.seg_no, label: `第 ${it.seg_no} 镜`, state: 'muted', text: '未开始' }
+  })
+
+  const focusedItem = NAV_ITEMS.find((x) => x.id === focusSec) || NAV_ITEMS[0]
+  const focusedNext = NEXT_OF[focusSec] || null
+  const focusedInfo = secInfo[focusSec] || { done: false, badge: '' }
+  const clipHasJobs = clipJobValues.length > 0
+
+  // 视频轮询持续期间，左侧目录跟着滚动高亮当前所在区块
+  useEffect(() => {
+    const onScroll = () => {
+      const ids = NAV_ITEMS.map((x) => x.id).filter((id) => id === 'source' || !!result)
+      if (!ids.length) return
+      let cur = ids[0]
+      for (const id of ids) {
+        const el = document.getElementById(`sec-${id}`)
+        if (el && el.getBoundingClientRect().top <= 150) cur = id
+      }
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = ids[ids.length - 1]
+      setFocusSec((prev) => (prev === cur ? prev : cur))
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [result])
+
+  const inspRow = (key, label, text, tone = 'muted') => (
+    <Box key={key} sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1.25, py: 0.35 }}>
+      <Typography component="span" sx={{ fontSize: 12, color: 'var(--ink)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</Typography>
+      <Typography component="span" sx={{ fontSize: 11.5, flex: 'none', fontWeight: 500,
+        color: tone === 'ok' ? 'success.main' : tone === 'warn' ? 'warning.main' : tone === 'err' ? 'error.main' : 'var(--muted)' }}>{text}</Typography>
+    </Box>
+  )
+  const inspRows = (items) => items.map((x) => inspRow(`${x.id}-${x.label}`, x.label, x.text, x.state))
+
+  const renderFocusDetail = () => {
+    const empty = (t) => <Typography className="hint-text" sx={{ py: 0.75 }}>{t}</Typography>
+    if (focusSec === 'source') {
+      return (
+        <>
+          {inspRow('v', '已选视频', selected || '还没上传', selected ? 'ok' : 'warn')}
+          {inspRow('k', 'API Key', cfg.apiKey.trim() ? '已配置' : '未配置', cfg.apiKey.trim() ? 'ok' : 'err')}
+          {inspRow('sk', '剧本规范', cfg.skill === 'none' ? '不套规范' : cfg.skill, cfg.skill === 'none' ? 'muted' : 'ok')}
+          {inspRow('n', '已上传视频', `${videos.length} 个`, 'muted')}
+        </>
+      )
+    }
+    if (!result) return empty('完成拆解后，这里显示各环节明细。')
+    if (focusSec === 'result') {
+      return (
+        <>
+          {inspRow('shots', '分镜镜头', `${(result.storyboard || []).length} 镜`, 'muted')}
+          {inspRow('chars', '人物', `${characters.length} 个`, 'muted')}
+          {inspRow('scenes', '场景', `${(result.scenes || []).length} 个`, 'muted')}
+          {inspRow('props', '道具', `${(result.props || []).length} 个`, 'muted')}
+          {inspRow('file', '文字剧本', resultFile || '（无）', resultFile ? 'ok' : 'muted')}
+        </>
+      )
+    }
+    if (focusSec === 'char') return charItems.length ? inspRows(charItems) : empty('拆解结果里没有人物。')
+    if (focusSec === 'scene') return sceneItems.length ? inspRows(sceneItems) : empty('拆解结果里没有场景。')
+    if (focusSec === 'prop') return propItems.length ? inspRows(propItems) : empty('拆解结果里没有道具。')
+    if (focusSec === 'storyboard') return sbDetail.length ? inspRows(sbDetail) : empty('还没有分镜数据，先生成提示词。')
+    if (focusSec === 'video') return clipDetail.length ? inspRows(clipDetail) : empty('还没有镜头，先生成提示词。')
+    if (focusSec === 'library') {
+      const gs = assetLib.groups || []
+      if (!gs.length) return empty('还没有图片资产。')
+      return gs.map((g) => inspRow(g.kind, g.label, `${(g.items || []).length} 张`, (g.items || []).length ? 'ok' : 'muted'))
+    }
+    return null
+  }
+
+  const renderJobRows = () => (
+    !clipHasJobs ? <Typography className="hint-text" sx={{ py: 0.75 }}>暂无视频任务；提交后的镜头排队 / 完成 / 失败都会显示在这里。</Typography> : (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, maxHeight: 300, overflow: 'auto' }}>
+        {sbItems.map((it) => {
+          const j = clipJobs?.[String(it.seg_no)]
+          if (!j) return null
+          const st = j.status || ''
+          const running = st === 'queued' || st === 'running'
+          const ok = st === 'succeeded'
+          const failed = ['failed', 'expired', 'cancelled'].includes(st)
+          return (
+            <Box key={it.seg_no} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.6,
+              border: '1px solid var(--line)', borderRadius: 1.5, bgcolor: 'var(--surface)' }}>
+              <Box className="seg-badge" sx={{ height: 20, px: '6px', fontSize: 10.5 }}>镜 {it.seg_no}</Box>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.4,
+                  color: failed ? 'error.main' : ok ? 'success.main' : running ? 'warning.main' : 'text.secondary' }}>
+                  {CLIP_STATE_TEXT[st] || st || '—'}
+                </Typography>
+                {failed && j.error && (
+                  <Typography title={j.error} sx={{ fontSize: 10, color: 'error.main',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{j.error}</Typography>
+                )}
+              </Box>
+              {failed && (
+                <Button size="small" variant="outlined" color="error" disabled={!!clipBusy}
+                  onClick={() => handleClipStart(it.seg_no)}
+                  sx={{ minWidth: 0, px: 0.9, py: 0, fontSize: 11, lineHeight: 1.7 }}>
+                  {String(clipBusy) === String(it.seg_no) ? '提交中…' : '重试'}
                 </Button>
-              </span>
-            </Tooltip>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, p: 0.5,
-              border: '1px solid var(--line)', borderRadius: 3, bgcolor: 'var(--surface)' }}>
-              <Tooltip title="加载演示数据">
-                <IconButton size="small" aria-label="加载演示数据" onClick={loadDemo}
-                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
-                  <ScienceIcon sx={{ fontSize: 17 }} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
-                <IconButton size="small" aria-label="剧本模型配置" onClick={() => openConfig('', 'text')}
-                  sx={{ width: 30, height: 30, color: cfg.apiKey ? 'var(--accent)' : 'var(--muted)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
-                  <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
-                    <SettingsIcon sx={{ fontSize: 17 }} />
-                    <StatusDot on={!!cfg.apiKey} />
-                  </Box>
-                </IconButton>
-              </Tooltip>
-              <Tooltip title={
-                `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
-                `视频：${videoModelOf(cfg.videoModel)?.label || cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
-              }>
-                <IconButton size="small" aria-label="出图与视频模型配置" onClick={() => openConfig('', 'image')}
-                  sx={{ width: 30, height: 30,
-                    color: (imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? 'var(--accent)' : 'var(--muted)',
-                    '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
-                  <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
-                    <AutoAwesomeIcon sx={{ fontSize: 17 }} />
-                    <StatusDot on={!!((imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey))} />
-                  </Box>
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="历史记录">
-                <IconButton size="small" aria-label="历史记录"
-                  onClick={() => { setProjects(recordProject()); setShowProjects(true) }}
-                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
-                  <HistoryIcon sx={{ fontSize: 17 }} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="新建项目">
-                <IconButton size="small" aria-label="新建项目" onClick={() => setConfirmNewProject(true)}
-                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
-                  <AddIcon sx={{ fontSize: 18 }} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}>
-                <IconButton size="small"
-                  aria-label={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}
-                  onClick={toggleMode}
-                  sx={{ width: 30, height: 30, color: 'var(--accent)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
-                  {mode === 'light' ? <DarkModeIcon sx={{ fontSize: 17 }} /> : <LightModeIcon sx={{ fontSize: 17 }} />}
-                </IconButton>
-              </Tooltip>
+              )}
+              {ok && (
+                <Button size="small" component="a" target="_blank" rel="noreferrer"
+                  href={clipVideoUrl(String(j.file || '').split('/').pop())}
+                  sx={{ minWidth: 0, px: 0.9, py: 0, fontSize: 11, lineHeight: 1.7 }}>查看</Button>
+              )}
             </Box>
-          </Box>
+          )
+        })}
+      </Box>
+    )
+  )
+
+  const costCard = () => (
+    <Box className="ws-card">
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <ReceiptLongIcon sx={{ color: 'var(--accent)', fontSize: 18 }} />
+        <Typography className="ws-card-title" sx={{ flex: 1 }}>本会话消费</Typography>
+        <Typography sx={{ fontSize: 17, fontWeight: 700, color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>
+          ¥{costShown.toFixed(2)}
+        </Typography>
+        <Button size="small" onClick={() => setShowUsage((v) => !v)} sx={{ minWidth: 0, px: 0.75, fontSize: 11.5 }}>
+          {showUsage ? '收起' : '明细'}
+        </Button>
+      </Box>
+      <Typography className="hint-text" sx={{ fontSize: 11, mt: 0.5 }}>
+        输入 {usage.inputTokens.toLocaleString()} · 输出 {usage.outputTokens.toLocaleString()} token · 图片 {usage.images} 张
+      </Typography>
+      <Collapse in={showUsage}>
+        <Box sx={{ mt: 1.25, pt: 1.25, borderTop: '1px solid var(--line)' }}>
+          {usage.items?.length ? usage.items.map((it, i) => (
+            <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.3 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', minWidth: 0 }}>
+                {it.label || (it.type === 'chat' ? 'AI 调用' : '生图')}
+                <Typography component="span" className="hint-text" sx={{ ml: 0.75, fontSize: 10.5 }}>
+                  {it.type === 'chat' ? `${it.inputTokens}+${it.outputTokens} token` : `${it.count} 张`}
+                </Typography>
+              </Typography>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 600, color: 'success.main', flex: 'none' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
+            </Box>
+          )) : <Typography className="hint-text">还没有消费记录，生成后这里会显示明细。</Typography>}
+          <Typography className="hint-text" sx={{ mt: 0.75, fontSize: 10.5, lineHeight: 1.65 }}>
+            按内置豆包价格表估算（输入 ¥6/百万、输出 ¥30/百万 token，生图 ¥0.8/张）；实际账单以火山方舟为准。
+          </Typography>
         </Box>
+      </Collapse>
+    </Box>
+  )
 
-        {/* 本会话消费统计 */}
-        <Paper className="panel fade-in" elevation={0} style={{ animationDelay: '60ms' }} sx={{ p: 1.5, mb: 2, bgcolor: 'var(--surface-soft)', borderColor: 'var(--line)' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-            <ReceiptLongIcon sx={{ color: 'var(--accent)', fontSize: 20 }} />
-            <Box sx={{ flex: 1, minWidth: 160 }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>本会话消费</Typography>
-              <Typography className="hint-text" sx={{ fontSize: 11 }}>
-                输入 {usage.inputTokens.toLocaleString()} · 输出 {usage.outputTokens.toLocaleString()} token · 图片 {usage.images} 张
-              </Typography>
+  return (
+    <Box className="app-shell" sx={{ minHeight: '100vh' }}>
+      {/* 顶栏：品牌 + 全局动作 */}
+      <Box className="ws-header">
+        <Container maxWidth="xl" sx={{ py: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 } }}>
+              <Box sx={{ width: 36, height: 36, borderRadius: 2, display: 'grid', placeItems: 'center',
+                background: 'linear-gradient(135deg,var(--accent),var(--accent-strong))', color: 'var(--surface)', fontSize: 18, fontWeight: 700 }}>影</Box>
+              <Box>
+                <Typography sx={{ fontSize: { xs: 15, sm: 17 }, fontWeight: 700, lineHeight: 1.3 }}>爆款视频拆解工具</Typography>
+                <Typography sx={{ fontSize: 11, color: 'text.secondary', display: { xs: 'none', sm: 'block' } }}>
+                  原片 → 拆解 → 参考图 → 分镜 → 成片，都在这一页
+                </Typography>
+              </Box>
             </Box>
-            <Typography sx={{ fontSize: 20, fontWeight: 700, color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>
-              ¥{costShown.toFixed(2)}
-            </Typography>
-            <Button size="small" onClick={() => setShowUsage((v) => !v)}>{showUsage ? '收起' : '明细'}</Button>
-          </Box>
-          <Collapse in={showUsage}>
-            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid var(--line)' }}>
-              {usage.items?.length ? usage.items.map((it, i) => (
-                <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
-                  <Typography sx={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {it.label || (it.type === 'chat' ? 'AI 调用' : '生图')}
-                    <Typography component="span" className="hint-text" sx={{ ml: 1, fontSize: 11 }}>
-                      {it.type === 'chat' ? `${it.inputTokens}+${it.outputTokens} token` : `${it.count} 张`}
-                    </Typography>
-                  </Typography>
-                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'success.main' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
-                </Box>
-              )) : <Typography className="hint-text">还没有消费记录，生成后这里会显示明细。</Typography>}
-              <Typography className="hint-text" sx={{ mt: 1, fontSize: 11 }}>
-                按内置豆包价格表估算（输入 ¥6/百万、输出 ¥30/百万 token，生图 ¥0.8/张）；实际账单以火山方舟为准。
-              </Typography>
-            </Box>
-          </Collapse>
-        </Paper>
-
-        {/* 工具化步骤轨道 */}
-        <Box className="tool-steps" sx={{ mb: 2 }}>
-          {STEPS.map((label, i) => {
-            const isActive = active === i
-            const isDone = !!done[i] && !isActive
-            return (
-              <React.Fragment key={label}>
-                {i > 0 && <Box className="tool-step-link" />}
-                <Box
-                  component="button"
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() => changeStep(i)}
-                  className={`tool-step${isActive ? ' is-active' : ''}${isDone ? ' is-done' : ''}`}
-                  aria-current={isActive ? 'step' : undefined}
-                >
-                  <Box className="tool-step-id">{String(i + 1).padStart(2, '0')}</Box>
-                  <Box className="tool-step-label">{label}</Box>
-                  <Box className="tool-step-state">
-                    {isDone
-                      ? <CheckCircleIcon sx={{ fontSize: 13 }} />
-                      : isActive ? <Box className="tool-step-cur" /> : null}
-                  </Box>
-                </Box>
-              </React.Fragment>
-            )
-          })}
-        </Box>
-
-        {/* 一键全流程入口已移到顶部按钮排，这里只保留进度日志 */}
-        {/* 全流程进度日志 */}
-        {flowLog.length > 0 && (
-          <Paper className="panel fade-in" elevation={0} sx={{ p: 2, mb: 2, bgcolor: 'var(--surface-soft)', borderColor: 'var(--accent-line)' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              <LinearProgress variant="indeterminate" disabled={!busy}
-                sx={{ flex: 1, height: 5, borderRadius: 3,
-                  '& .MuiLinearProgress-bar': {
-                    backgroundImage: 'linear-gradient(90deg,var(--accent-light),var(--accent),var(--accent-light))',
-                    backgroundSize: '200% 100%',
-                    animation: 'shimmer 1.8s linear infinite',
-                  } }} />
-            </Box>
-            {flowLog.map((l, i) => (
-              <Typography key={i} className="log-line"
-                sx={{ fontSize: 12, color: l.text.startsWith('✓') ? 'success.main' : l.text.startsWith('✗') ? 'error.main' : 'text.secondary', py: 0.15 }}>
-                {l.text}
-              </Typography>
-            ))}
-          </Paper>
-        )}
-
-        {/* 当前步骤内容 */}
-        {busy && busyKind !== 'all' && (
-          <Box className="fade-in busy-strip" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5,
-            px: 2, py: 1.25, bgcolor: 'var(--surface-soft)', border: '1px solid var(--accent-line)', borderRadius: 2 }}>
-            <span className="form-spinner" />
-            <Typography sx={{ fontSize: 13, color: 'var(--accent)' }}>{busyNote || BUSY_LABEL[busyKind]}</Typography>
-          </Box>
-        )}
-        <Paper key={active} className="panel step-enter" elevation={0} sx={{ p: 2.5, minHeight: 360 }}>
-          {renderStep()}
-        </Paper>
-
-        {/* 给底部固定进度条留出空间 */}
-        <Box sx={{ height: 48 }} />
-      </Container>
-
-      {/* 底部只保留进度提示，步骤切换交给顶部标签 */}
-      <Box className="mui-fixed" sx={{
-        position: 'fixed', bottom: 0, left: 0, right: 0, width: '100%', zIndex: 20,
-        background: 'var(--footer-bg)',
-        backdropFilter: 'blur(10px)',
-        borderTop: '1px solid var(--line)',
-      }}>
-        <Container maxWidth="lg" sx={{ py: 0.85 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600, whiteSpace: 'nowrap' }}>
-              第 {active + 1} / {STEPS.length} 步 · {STEPS[active]}
-            </Typography>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flex: 'none' }}>
-              {STEPS.map((_, i) => (
-                <Box key={i} sx={{
-                  width: 22, height: 3, borderRadius: 2,
-                  bgcolor: i === active || done[i] ? 'var(--accent)' : 'var(--line)',
-                  transition: 'background-color .2s ease',
-                }} />
-              ))}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Tooltip arrow title={runAllTip}>
+                <span>
+                  <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />}
+                    className="btn-lift" disabled={!!runAllBlocked}
+                    onClick={() => setConfirmRunAll(true)}
+                    sx={{ whiteSpace: 'nowrap', px: 2, borderRadius: 2 }}>
+                    一键生成全部
+                  </Button>
+                </span>
+              </Tooltip>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, p: 0.5,
+                border: '1px solid var(--line)', borderRadius: 3, bgcolor: 'var(--surface)' }}>
+                <Tooltip title="加载演示数据">
+                  <IconButton size="small" aria-label="加载演示数据" onClick={loadDemo}
+                    sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                    <ScienceIcon sx={{ fontSize: 17 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
+                  <IconButton size="small" aria-label="剧本模型配置" onClick={() => openConfig('', 'text')}
+                    sx={{ width: 30, height: 30, color: cfg.apiKey ? 'var(--accent)' : 'var(--muted)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                    <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
+                      <SettingsIcon sx={{ fontSize: 17 }} />
+                      <StatusDot on={!!cfg.apiKey} />
+                    </Box>
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title={
+                  `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
+                  `视频：${videoModelOf(cfg.videoModel)?.label || cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
+                }>
+                  <IconButton size="small" aria-label="出图与视频模型配置" onClick={() => openConfig('', 'image')}
+                    sx={{ width: 30, height: 30,
+                      color: (imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? 'var(--accent)' : 'var(--muted)',
+                      '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                    <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
+                      <AutoAwesomeIcon sx={{ fontSize: 17 }} />
+                      <StatusDot on={!!((imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey))} />
+                    </Box>
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="历史记录">
+                  <IconButton size="small" aria-label="历史记录"
+                    onClick={() => { setProjects(recordProject()); setShowProjects(true) }}
+                    sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                    <HistoryIcon sx={{ fontSize: 17 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="新建项目">
+                  <IconButton size="small" aria-label="新建项目" onClick={() => setConfirmNewProject(true)}
+                    sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                    <AddIcon sx={{ fontSize: 18 }} />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}>
+                  <IconButton size="small"
+                    aria-label={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}
+                    onClick={toggleMode}
+                    sx={{ width: 30, height: 30, color: 'var(--accent)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                    {mode === 'light' ? <DarkModeIcon sx={{ fontSize: 17 }} /> : <LightModeIcon sx={{ fontSize: 17 }} />}
+                  </IconButton>
+                </Tooltip>
+              </Box>
             </Box>
           </Box>
         </Container>
       </Box>
+
+      <Container maxWidth="xl" className="ws-body">
+        <Box className="ws-grid">
+          {/* 左导航：流程目录 + 每节待办数 */}
+          <Box component="aside" className="ws-nav" aria-label="流程导航">
+            <Typography className="ws-nav-title">流程</Typography>
+            <Box className="ws-nav-list">
+              {NAV_ITEMS.map((item, i) => {
+                const info = secInfo[item.id] || {}
+                const locked = item.needsResult && !result
+                const on = focusSec === item.id
+                return (
+                  <React.Fragment key={item.id}>
+                    {item.util && <Box className="ws-nav-sep" />}
+                    <Box component="button" type="button"
+                      disabled={locked || runAllBusy}
+                      onClick={() => goSection(item.id)}
+                      title={item.desc}
+                      className={`ws-nav-item${on ? ' is-active' : ''}${info.done ? ' is-done' : ''}${locked ? ' is-locked' : ''}`}>
+                      <Box component="span" className="ws-nav-idx">{item.num}</Box>
+                      <Box component="span" className="ws-nav-label">{item.label}</Box>
+                      <Box component="span" className="ws-nav-state">
+                        {locked ? '未解锁' : info.done ? <CheckCircleIcon sx={{ fontSize: 14 }} /> : (info.badge || '')}
+                      </Box>
+                    </Box>
+                  </React.Fragment>
+                )
+              })}
+            </Box>
+            <Typography className="ws-nav-foot">
+              不用按顺序来：把左边当目录，点哪块就滚到哪块；每块底部也有「下一节」。
+            </Typography>
+          </Box>
+
+          {/* 中栏：一屏流水线 */}
+          <Box component="main" sx={{ minWidth: 0 }}>
+            {busy && (
+              <Box className="fade-in busy-strip ws-busy" sx={{ display: 'flex', alignItems: 'center', gap: 1.25,
+                px: 2, py: 1.1, bgcolor: 'var(--surface)', border: '1px solid var(--accent-line)', borderRadius: 2 }}>
+                <span className="form-spinner" />
+                <Typography sx={{ fontSize: 12.5, color: 'var(--accent)' }}>
+                  {busyNote || (busyKind === 'all'
+                    ? `一键全流程：${(flowLog[flowLog.length - 1]?.text) || BUSY_LABEL.all}`
+                    : BUSY_LABEL[busyKind])}
+                </Typography>
+              </Box>
+            )}
+
+            {/* 窄屏没有右侧检查器：消费卡片放在中栏顶部 */}
+            <Box className="ws-cost-mobile">{costCard()}</Box>
+
+            <SectionCard id="source" nextLabel={result ? '拆解结果' : ''} onNext={() => goSection('result')}>
+              <UploadSection videos={videos} setVideos={setVideos} selected={selected}
+                setSelected={setSelected} onUploaded={handleUploaded} busy={busy} />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, my: 2.25 }}>
+                <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
+                <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+                  视频就绪后，接着接入 AI 拆解
+                </Typography>
+                <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
+              </Box>
+              <DecomposeSection videos={videos} selected={selected} setSelected={setSelected}
+                cfg={cfg} setCfg={setCfg} onDecompose={handleDecompose} busy={busy} msg={msg} kind={kind}
+                apiConfigured={!!cfg.apiKey.trim()}
+                onOpenConfig={() => openConfig()} />
+            </SectionCard>
+
+            {!result ? (
+              <Box className="panel" sx={{ p: 2.5, mb: 2.25 }}>
+                <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 0.5 }}>拆解完成后，下面这些环节会出现在同一页</Typography>
+                <Typography className="hint-text" sx={{ mb: 1.75 }}>不用翻页：每完成一步，下面的卡片会亮起来，直接往下做就行。</Typography>
+                <Box className="ws-roadmap-grid">
+                  {PIPE_ITEMS.filter((x) => x.needsResult).map((x) => (
+                    <Box key={x.id} className="ws-roadmap-item">
+                      <Box className="ws-nav-idx" sx={{ mt: '1px' }}>{x.num}</Box>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{x.label}</Typography>
+                        <Typography sx={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.6, mt: 0.25 }}>{x.desc}</Typography>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            ) : (
+              <>
+                <SectionCard id="result" nextLabel="人物设定图" onNext={() => goSection('char')}>
+                  <ResultSection result={result} text={resultText} tab={tab} setTab={setTab}
+                    onCopyJson={() => copy(JSON.stringify(result || {}, null, 2))}
+                    onCopyText={() => copy(resultText)} onDownload={downloadText} meta={resultMeta}
+                    onSaveCharacter={handleSaveCharacter} />
+                </SectionCard>
+
+                <SectionCard id="char" nextLabel="场景参考图" onNext={() => goSection('scene')}>
+                  <CharacterViews characters={characters} charId={charId} setCharId={setCharId}
+                    onGenOne={handleCharViews} onGenAll={handleGenAllChars}
+                    busy={busy} busyId={charBusyId} state={charState} generated={charViews}
+                    extras={charExtras} onExtraChange={setCharExtraLocal}
+                    onExtraCommit={commitCharExtra} onExtraAll={applyExtraToAll}
+                    onReplace={replaceCharImage} />
+                </SectionCard>
+
+                <SectionCard id="scene" nextLabel="道具参考图" onNext={() => goSection('prop')}>
+                  <AssetBlock kind="scenes" onGenViews={handleScenes} busy={busy} state={sceneState}
+                    items={result?.scenes} meta={assetMeta.scenes}
+                    frames={frames} frameOf={sceneFrames}
+                    onPickFrame={(id, path) => setSceneFrames((m) => ({ ...m, [id]: path }))}
+                    onDropRef={(id, path) => handleAssign('scenes', id, path)}
+                    onClearRef={(id) => handleClearAssign('scenes', id)}
+                    onUploadTo={(id, f) => handleUploadToSlot('scenes', id, f)}
+                    ratio={assetRatio.scenes} onRatio={(v) => setAssetRatio((m) => ({ ...m, scenes: v }))} />
+                </SectionCard>
+
+                <SectionCard id="prop" nextLabel="分镜提示词" onNext={() => goSection('storyboard')}>
+                  <AssetBlock kind="props" onGenViews={handleProps} busy={busy} state={propState}
+                    items={result?.props} meta={assetMeta.props}
+                    onDropRef={(id, path) => handleAssign('props', id, path)}
+                    onClearRef={(id) => handleClearAssign('props', id)}
+                    onUploadTo={(id, f) => handleUploadToSlot('props', id, f)}
+                    onDelete={handleDeleteProp}
+                    ratio={assetRatio.props} onRatio={(v) => setAssetRatio((m) => ({ ...m, props: v }))} />
+                </SectionCard>
+
+                <SectionCard id="storyboard" nextLabel="视频成片" onNext={() => goSection('video')}>
+                  <StoryboardSection
+                    items={sbItems} style={sbStyle} setStyle={setSbStyle}
+                    rule={sbRule} setRule={setSbRule}
+                    busy={sbBusy} busyId={sbBusyId}
+                    meta={sbMeta}
+                    onChangeItem={changeSbItem} onGenAll={() => handleGenSb(0)} onGenOne={handleGenSb}
+                    onSave={handleSbSave} onCopy={copy}
+                    msg={sbState.msg} kind={sbState.kind} />
+                </SectionCard>
+
+                <SectionCard id="video">
+                  <VideoSection
+                    items={sbItems} jobs={clipJobs} opt={videoOpt} setOpt={setVideoOpt}
+                    onStart={handleClipStart} onStartAll={handleClipAll} onRedo={handleClipRedo}
+                    busy={clipBusy} pending={clipPending}
+                    refImages={refImages} shotRefs={shotRefs}
+                    onPickRefs={handlePickRefs}
+                    onAutoPick={handleAutoPick}
+                    onAutoPickAll={handleAutoPickAll}
+                    msg={videoState.msg} kind={videoState.kind}
+                    ready={!!cfg.apiKey.trim()}
+                    videoModel={cfg.videoModel.trim()}
+                    videoPrompts={videoPrompts}
+                    onPromptChange={changeVideoPrompt}
+                    refsManual={refsManual}
+                    videoUrlOf={(file) => clipVideoUrl(String(file).split('/').pop())} />
+                </SectionCard>
+
+                <SectionCard id="library">
+                  <AssetLibrary groups={assetLib.groups} busy={busy} onDelete={handleDeleteAsset} />
+                  <Box sx={{ mt: 2 }}>
+                    <LocalGallery images={localRefs} busy={galBusy}
+                      onUpload={handleGalleryUpload} onDelete={handleGalleryDelete}
+                      hint="上传到这里只是存着；要替换场景 / 道具，直接点对应槽位上的「换图」按钮即可" />
+                  </Box>
+                </SectionCard>
+              </>
+            )}
+
+            <Box sx={{ height: 24 }} />
+          </Box>
+
+          {/* 右检查器：跟着左侧目录 / 滚动走，显示本环节明细、作业与消费 */}
+          <Box component="aside" className="ws-inspect" aria-label="检查器">
+            <Box className="ws-card">
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography className="ws-card-title">检查器</Typography>
+                <Typography sx={{ fontSize: 10.5, color: 'var(--muted)' }}>随所在区块切换</Typography>
+              </Box>
+              <Typography sx={{ fontSize: 14, fontWeight: 500, mt: 0.75 }}>
+                {focusedItem.num !== '库' ? `${focusedItem.num} · ` : ''}{focusedItem.label}
+              </Typography>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.7, mt: 0.5 }}>{focusedItem.desc}</Typography>
+              <Box sx={{ mt: 1 }}>
+                <Chip size="small" variant="outlined"
+                  color={focusedInfo.done ? 'success' : 'default'}
+                  label={focusedInfo.done ? '本环节已就绪' : `待办：${focusedInfo.badge || '—'}`}
+                  sx={{ height: 22, fontSize: 11 }} />
+              </Box>
+            </Box>
+
+            <Box className="ws-card">
+              <Typography className="ws-card-title">
+                {focusSec === 'video' ? '镜头进度' : focusSec === 'library' ? '资产分组' : '本环节明细'}
+              </Typography>
+              <Box sx={{ mt: 0.75 }}>{renderFocusDetail()}</Box>
+              {focusedNext && (focusedNext.id !== 'result' || result) && (
+                <Button fullWidth size="small" variant="outlined" endIcon={<ArrowDownwardIcon sx={{ fontSize: 15 }} />}
+                  onClick={() => goSection(focusedNext.id)} sx={{ mt: 1.25 }}>
+                  下一节：{focusedNext.label}
+                </Button>
+              )}
+            </Box>
+
+            <Box className="ws-card">
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography className="ws-card-title" sx={{ flex: 1 }}>后台作业</Typography>
+                {clipHasJobs && (
+                  <Button size="small" onClick={() => goSection('video')} sx={{ minWidth: 0, px: 0.75, fontSize: 11.5 }}>去成片区</Button>
+                )}
+              </Box>
+              <Box sx={{ mt: 0.75 }}>{renderJobRows()}</Box>
+            </Box>
+
+            {flowLog.length > 0 && (
+              <Box className="ws-card">
+                <Typography className="ws-card-title">全流程日志</Typography>
+                <Box sx={{ mt: 0.75, maxHeight: 170, overflow: 'auto' }}>
+                  {flowLog.map((l, i) => (
+                    <Typography key={i} sx={{ fontSize: 11.5, py: 0.1, lineHeight: 1.6,
+                      color: l.text.startsWith('✓') ? 'success.main' : l.text.startsWith('✗') ? 'error.main' : 'text.secondary' }}>
+                      {l.text}
+                    </Typography>
+                  ))}
+                </Box>
+              </Box>
+            )}
+
+            {costCard()}
+          </Box>
+        </Box>
+      </Container>
+
+      {/* 窄屏作业浮钮（宽屏由右侧检查器显示） */}
+      {clipHasJobs && (
+        <span ref={jobBtnRef} className="ws-jobdock">
+          <Button size="small" variant="contained"
+            color={clipFailN ? 'error' : clipRunningN ? 'warning' : 'success'}
+            startIcon={<TaskAltIcon sx={{ fontSize: 15 }} />}
+            onClick={() => setShowJobs(true)}
+            sx={{ minWidth: 0, px: 1.25, fontSize: 11.5, borderRadius: 2, boxShadow: 'var(--shadow-md)' }}>
+            作业{clipRunningN ? ` · 生成中 ${clipRunningN}` : clipFailN ? ` · ${clipFailN} 失败` : ` · 已出片 ${clipDoneN}`}
+          </Button>
+        </span>
+      )}
+
+      {/* 窄屏作业弹层 */}
+      <Popover open={showJobs} anchorEl={jobBtnRef.current} onClose={() => setShowJobs(false)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        PaperProps={{ sx: { width: 360, maxWidth: 'calc(100vw - 24px)', p: 1.5, borderRadius: 2.5 } }}>
+        <Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 700 }}>后台视频作业</Typography>
+            <Typography sx={{ fontSize: 11, color: 'var(--muted)' }}>关掉页面也不会丢</Typography>
+            <Box sx={{ flex: 1 }} />
+            <Button size="small" onClick={() => { setShowJobs(false); goSection('video') }} sx={{ minWidth: 0 }}>去成片区</Button>
+          </Box>
+          {renderJobRows()}
+        </Box>
+      </Popover>
 
       {/* 剧本模型弹框 */}
       <Dialog open={showConfig === 'text'} onClose={closeConfig} maxWidth="xs" fullWidth
@@ -1831,7 +2163,7 @@ export default function App() {
           </Box>
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 700 }}>出图 / 视频模型</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及第 5 步的视频</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>画人物设定图、场景、道具，以及「视频成片」里的视频</Typography>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -1846,7 +2178,7 @@ export default function App() {
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>
-                  视频模型（第 5 步用）
+                  视频模型（成片用）
                 </Typography>
                 <Tooltip title="都是方舟协议。切档位只改模型名，地址和 Key 不变。">
                   <Typography sx={{ fontSize: 11, color: 'var(--muted)', cursor: 'help' }}>?</Typography>
@@ -1883,8 +2215,8 @@ export default function App() {
               ) : (
                 <Typography sx={{ fontSize: 11.5, color: 'var(--muted)' }}>
                   {videoModelOf(cfg.videoModel)
-                    ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在第 5 步按这个模型收紧`
-                    : '当前是自定义模型，能力未知，第 5 步不会自动收紧参数'}
+                    ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在「视频成片」按这个模型收紧`
+                    : '当前是自定义模型，能力未知，「视频成片」不会自动收紧参数'}
                 </Typography>
               )}
             </Box>
