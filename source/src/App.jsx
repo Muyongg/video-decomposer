@@ -4,15 +4,17 @@ import {
   LinearProgress, Paper, Tooltip, Chip, TextField, Collapse, IconButton, Dialog, DialogTitle, DialogContent, DialogActions,
   FormControlLabel, Checkbox, Select, MenuItem,
 } from '@mui/material'
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
-import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import HistoryIcon from '@mui/icons-material/History'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import SettingsIcon from '@mui/icons-material/Settings'
+import DarkModeIcon from '@mui/icons-material/DarkMode'
+import LightModeIcon from '@mui/icons-material/LightMode'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import ScienceIcon from '@mui/icons-material/Science'
+import AddIcon from '@mui/icons-material/Add'
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
 import UploadSection from './components/UploadSection.jsx'
 import DecomposeSection from './components/DecomposeSection.jsx'
@@ -35,8 +37,14 @@ import {
   DOUBAO_BASE_URL, DOUBAO_MODEL, IMAGE_MODEL, VIDEO_MODEL,
   VIDEO_RATIOS, VIDEO_RESOLUTIONS, VIDEO_MODELS, videoModelOf, aspectOf,
 } from './core/constants.js'
+import { useAppTheme } from './core/theme.jsx'
 
 const STEPS = ['上传并拆解', '拆解结果', '参考图', '分镜提示词', '视频生成']
+
+const StatusDot = ({ on }) => on ? (
+  <Box sx={{ position: 'absolute', top: -3, right: -3, width: 6, height: 6, borderRadius: '50%',
+    bgcolor: 'var(--accent)', border: '1px solid var(--surface)' }} />
+) : null
 
 const fmtTime = (ts) => {
   const d = new Date(Number(ts))
@@ -277,6 +285,7 @@ function useCountUp(target, dur = 620) {
 }
 
 export default function App() {
+  const { mode, toggleMode } = useAppTheme()
   const [active, setActive] = useState(0)
   const [done, setDone] = useState({})
   const [refTab, setRefTab] = useState('char') // 参考图子标签：char 人物 / scene 场景 / prop 道具 / lib 资产库
@@ -496,15 +505,15 @@ export default function App() {
 
   // 两个弹框共用的「记住本机」区块
   const renderRememberBox = () => (
-    <Box sx={{ bgcolor: rememberKey ? '#fffbeb' : '#f8fafc', border: '1px solid',
-      borderColor: rememberKey ? '#fde68a' : '#e6ebf2', borderRadius: 2, p: 1.5 }}>
+    <Box sx={{ bgcolor: rememberKey ? 'var(--warning-soft)' : 'var(--surface-soft)', border: '1px solid',
+      borderColor: rememberKey ? 'var(--warning-line)' : 'var(--line)', borderRadius: 2, p: 1.5 }}>
       <FormControlLabel
         control={<Checkbox size="small" checked={rememberKey}
           onChange={(e) => setRememberKey(e.target.checked)} />}
         label={<Typography sx={{ fontSize: 13, fontWeight: 600 }}>记住本机（下次打开自动填入）</Typography>}
         sx={{ ml: 0 }}
       />
-      <Typography sx={{ fontSize: 12, color: rememberKey ? '#92400e' : '#64748b', mt: 0.5, lineHeight: 1.7 }}>
+      <Typography sx={{ fontSize: 12, color: rememberKey ? 'var(--warning-text)' : 'var(--muted)', mt: 0.5, lineHeight: 1.7 }}>
         {rememberKey
           ? '已经勾选了：地址、模型和 Key 都会被这台电脑记住，下次打开网页自动填好，不用再输一遍。⚠️ 用这台电脑的其他人打开这个网页，也能看到你的 Key —— 所以只建议在自己的电脑上勾。'
           : '没勾选：这些只在这一页有效，网页一关就没了，下次打开要重新填。'}
@@ -1469,11 +1478,11 @@ export default function App() {
             <UploadSection videos={videos} setVideos={setVideos} selected={selected}
               setSelected={setSelected} onUploaded={handleUploaded} busy={busy} />
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.2, my: 2.5 }}>
-              <Box sx={{ flex: 1, height: '1px', bgcolor: '#e9eef6' }} />
-              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', whiteSpace: 'nowrap' }}>
+              <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
                 视频就绪后，接着接入 AI 拆解
               </Typography>
-              <Box sx={{ flex: 1, height: '1px', bgcolor: '#e9eef6' }} />
+              <Box sx={{ flex: 1, height: '1px', bgcolor: 'var(--surface-alt)' }} />
             </Box>
             <DecomposeSection videos={videos} selected={selected} setSelected={setSelected}
               cfg={cfg} setCfg={setCfg} onDecompose={handleDecompose} busy={busy} msg={msg} kind={kind}
@@ -1495,7 +1504,7 @@ export default function App() {
         ]
         return (
           <Box>
-            <Tabs value={refTab} onChange={(e, v) => setRefTab(v)} sx={{ mb: 2, borderBottom: '1px solid #e6ebf2' }}>
+            <Tabs value={refTab} onChange={(e, v) => setRefTab(v)} sx={{ mb: 2, borderBottom: '1px solid var(--line)' }}>
               {refTabs.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
             </Tabs>
             {refTab === 'char' && (
@@ -1570,16 +1579,16 @@ export default function App() {
   }
 
   return (
-    <Box className="app-shell" sx={{ minHeight: '100vh', py: 2.5, px: 2 }}>
-      <Container maxWidth="md">
+    <Box className="app-shell" sx={{ minHeight: '100vh', py: { xs: 1.5, sm: 2.5 }, px: { xs: 1, sm: 2 } }}>
+      <Container maxWidth="lg">
         {/* 标题行 */}
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 } }}>
             <Box sx={{ width: 38, height: 38, borderRadius: 2, display: 'grid', placeItems: 'center',
-              background: 'linear-gradient(135deg,#2563eb,#4f8df7)', color: '#fff', fontSize: 19, fontWeight: 700 }}>影</Box>
+              background: 'linear-gradient(135deg,var(--accent),var(--accent-strong))', color: 'var(--surface)', fontSize: 19, fontWeight: 700 }}>影</Box>
             <Box>
-              <Typography sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.3 }}>爆款视频拆解工具</Typography>
-              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>上传 → 拆解 → 参考图，一步步完成</Typography>
+              <Typography sx={{ fontSize: { xs: 16, sm: 18 }, fontWeight: 700, lineHeight: 1.3 }}>爆款视频拆解工具</Typography>
+              <Typography sx={{ fontSize: 11, color: 'text.secondary', display: { xs: 'none', sm: 'block' } }}>上传 → 拆解 → 参考图，一步步完成</Typography>
             </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -1587,72 +1596,94 @@ export default function App() {
               <span>
                 <Button size="small" variant="contained" startIcon={<AutoAwesomeIcon />}
                   className="btn-lift" disabled={!!runAllBlocked}
-                  onClick={() => setConfirmRunAll(true)} sx={{ whiteSpace: 'nowrap' }}>
+                  onClick={() => setConfirmRunAll(true)}
+                  sx={{ whiteSpace: 'nowrap', px: 2, borderRadius: 2 }}>
                   一键生成全部
                 </Button>
               </span>
             </Tooltip>
-            <Button variant="outlined" color="secondary" onClick={loadDemo}
-              sx={{
-                minWidth: 0, height: 26, px: 1, py: 0, fontSize: 11, lineHeight: 1.7,
-                borderColor: 'rgba(168,85,247,0.32)', color: 'rgba(126,34,206,0.85)',
-                '&:hover': { borderColor: 'secondary.main', bgcolor: 'rgba(168,85,247,0.05)' },
-              }}>
-              演示数据
-            </Button>
-            <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
-              <Button size="small" variant="outlined" startIcon={<SettingsIcon />}
-                color={cfg.apiKey ? 'primary' : 'inherit'}
-                onClick={() => openConfig('', 'text')}>
-                剧本模型{cfg.apiKey ? ' ✓' : ''}
-              </Button>
-            </Tooltip>
-            <Tooltip title={
-              `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
-              `视频：${videoModelOf(cfg.videoModel)?.label || cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
-            }>
-              <Button size="small" variant="outlined" startIcon={<AutoAwesomeIcon />}
-                sx={{ color: '#b45309', borderColor: '#fcd9a4', '&:hover': { borderColor: '#f0b768', bgcolor: '#fffaf2' } }}
-                onClick={() => openConfig('', 'image')}>
-                出图/视频模型{(imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? ' ✓' : ''}
-              </Button>
-            </Tooltip>
-            <Button size="small" variant="outlined" startIcon={<HistoryIcon />} sx={{ flex: 'none' }}
-              onClick={() => { setProjects(recordProject()); setShowProjects(true) }}>
-              历史记录
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => setConfirmNewProject(true)} sx={{ flex: 'none' }}>
-              新建项目
-            </Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, p: 0.5,
+              border: '1px solid var(--line)', borderRadius: 3, bgcolor: 'var(--surface)' }}>
+              <Tooltip title="加载演示数据">
+                <IconButton size="small" aria-label="加载演示数据" onClick={loadDemo}
+                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                  <ScienceIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={cfg.apiKey ? `已配置：${cfg.model}` : '还没填 API Key'}>
+                <IconButton size="small" aria-label="剧本模型配置" onClick={() => openConfig('', 'text')}
+                  sx={{ width: 30, height: 30, color: cfg.apiKey ? 'var(--accent)' : 'var(--muted)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                  <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
+                    <SettingsIcon sx={{ fontSize: 17 }} />
+                    <StatusDot on={!!cfg.apiKey} />
+                  </Box>
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={
+                `出图：${cfg.imageModel}${imgSeparate ? '（独立平台）' : '（共用剧本的地址和 Key）'}\n` +
+                `视频：${videoModelOf(cfg.videoModel)?.label || cfg.videoModel}${vidSeparate ? '（独立平台）' : '（共用出图的地址和 Key）'}`
+              }>
+                <IconButton size="small" aria-label="出图与视频模型配置" onClick={() => openConfig('', 'image')}
+                  sx={{ width: 30, height: 30,
+                    color: (imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey) ? 'var(--accent)' : 'var(--muted)',
+                    '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                  <Box sx={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
+                    <AutoAwesomeIcon sx={{ fontSize: 17 }} />
+                    <StatusDot on={!!((imgSeparate && cfg.imageApiKey) || (vidSeparate && cfg.videoApiKey))} />
+                  </Box>
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="历史记录">
+                <IconButton size="small" aria-label="历史记录"
+                  onClick={() => { setProjects(recordProject()); setShowProjects(true) }}
+                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                  <HistoryIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="新建项目">
+                <IconButton size="small" aria-label="新建项目" onClick={() => setConfirmNewProject(true)}
+                  sx={{ width: 30, height: 30, color: 'var(--muted)', '&:hover': { color: 'var(--accent)', bgcolor: 'var(--accent-soft)' } }}>
+                  <AddIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}>
+                <IconButton size="small"
+                  aria-label={mode === 'light' ? '切换到深色主题' : '切换到浅色主题'}
+                  onClick={toggleMode}
+                  sx={{ width: 30, height: 30, color: 'var(--accent)', '&:hover': { bgcolor: 'var(--accent-soft)' } }}>
+                  {mode === 'light' ? <DarkModeIcon sx={{ fontSize: 17 }} /> : <LightModeIcon sx={{ fontSize: 17 }} />}
+                </IconButton>
+              </Tooltip>
+            </Box>
           </Box>
         </Box>
 
         {/* 本会话消费统计 */}
-        <Paper className="panel fade-in" elevation={0} style={{ animationDelay: '60ms' }} sx={{ p: 1.5, mb: 2 }}>
+        <Paper className="panel fade-in" elevation={0} style={{ animationDelay: '60ms' }} sx={{ p: 1.5, mb: 2, bgcolor: 'var(--surface-soft)', borderColor: 'var(--line)' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-            <ReceiptLongIcon sx={{ color: '#2563eb', fontSize: 20 }} />
+            <ReceiptLongIcon sx={{ color: 'var(--accent)', fontSize: 20 }} />
             <Box sx={{ flex: 1, minWidth: 160 }}>
               <Typography sx={{ fontSize: 13, fontWeight: 600 }}>本会话消费</Typography>
               <Typography className="hint-text" sx={{ fontSize: 11 }}>
                 输入 {usage.inputTokens.toLocaleString()} · 输出 {usage.outputTokens.toLocaleString()} token · 图片 {usage.images} 张
               </Typography>
             </Box>
-            <Typography sx={{ fontSize: 20, fontWeight: 700, color: '#059669', fontVariantNumeric: 'tabular-nums' }}>
+            <Typography sx={{ fontSize: 20, fontWeight: 700, color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>
               ¥{costShown.toFixed(2)}
             </Typography>
             <Button size="small" onClick={() => setShowUsage((v) => !v)}>{showUsage ? '收起' : '明细'}</Button>
           </Box>
           <Collapse in={showUsage}>
-            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid #e6ebf2' }}>
+            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid var(--line)' }}>
               {usage.items?.length ? usage.items.map((it, i) => (
                 <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 0.35 }}>
-                  <Typography sx={{ fontSize: 12, color: '#475569' }}>
+                  <Typography sx={{ fontSize: 12, color: 'var(--muted)' }}>
                     {it.label || (it.type === 'chat' ? 'AI 调用' : '生图')}
                     <Typography component="span" className="hint-text" sx={{ ml: 1, fontSize: 11 }}>
                       {it.type === 'chat' ? `${it.inputTokens}+${it.outputTokens} token` : `${it.count} 张`}
                     </Typography>
                   </Typography>
-                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#059669' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
+                  <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'success.main' }}>¥{Number(it.cost || 0).toFixed(4)}</Typography>
                 </Box>
               )) : <Typography className="hint-text">还没有消费记录，生成后这里会显示明细。</Typography>}
               <Typography className="hint-text" sx={{ mt: 1, fontSize: 11 }}>
@@ -1662,54 +1693,51 @@ export default function App() {
           </Collapse>
         </Paper>
 
-        {/* 步骤标签 */}
-        <Box className="step-tabs" sx={{ mb: 2 }}>
-          <Tabs value={active} onChange={(_, v) => !busy && changeStep(v)}
-            variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
-            sx={{ minHeight: 42, '& .MuiTabs-indicator': { height: 3, borderRadius: '3px 3px 0 0' } }}>
-            {STEPS.map((label, i) => {
-              const isDone = !!done[i]
-              const isActive = active === i
-              // 只有「已完成且不在当前」才用实心蓝；当前步骤用空心蓝环，避免被读成已完成
-              const solid = isDone && !isActive
-              return (
-                <Tab key={label} value={i} disableRipple
-                  icon={
-                    <Box className="tab-badge"
-                      sx={{ width: 20, height: 20, borderRadius: '50%', display: 'grid', placeItems: 'center',
-                        fontSize: 11, fontWeight: 600, boxSizing: 'border-box',
-                        bgcolor: solid ? '#2563eb' : isActive ? '#fff' : '#dbe2ea',
-                        color: solid ? '#fff' : isActive ? '#2563eb' : '#7c8a9a',
-                        border: isActive ? '1.5px solid #2563eb' : '1.5px solid transparent' }}>
-                      {solid
-                        ? <CheckCircleIcon className="pop-in" sx={{ fontSize: 13 }} />
-                        : i + 1}
-                    </Box>
-                  }
-                  iconPosition="start" label={label}
-                  sx={{ minHeight: 42, fontSize: 12, textTransform: 'none', fontWeight: active === i ? 700 : 400,
-                    color: active === i ? '#1d4ed8' : '#64748b', px: 1.5, minWidth: 0 }} />
-              )
-            })}
-          </Tabs>
+        {/* 工具化步骤轨道 */}
+        <Box className="tool-steps" sx={{ mb: 2 }}>
+          {STEPS.map((label, i) => {
+            const isActive = active === i
+            const isDone = !!done[i] && !isActive
+            return (
+              <React.Fragment key={label}>
+                {i > 0 && <Box className="tool-step-link" />}
+                <Box
+                  component="button"
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => changeStep(i)}
+                  className={`tool-step${isActive ? ' is-active' : ''}${isDone ? ' is-done' : ''}`}
+                  aria-current={isActive ? 'step' : undefined}
+                >
+                  <Box className="tool-step-id">{String(i + 1).padStart(2, '0')}</Box>
+                  <Box className="tool-step-label">{label}</Box>
+                  <Box className="tool-step-state">
+                    {isDone
+                      ? <CheckCircleIcon sx={{ fontSize: 13 }} />
+                      : isActive ? <Box className="tool-step-cur" /> : null}
+                  </Box>
+                </Box>
+              </React.Fragment>
+            )
+          })}
         </Box>
 
         {/* 一键全流程入口已移到顶部按钮排，这里只保留进度日志 */}
         {/* 全流程进度日志 */}
         {flowLog.length > 0 && (
-          <Paper className="panel fade-in" elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#f8fbff', borderColor: '#dbeafe' }}>
+          <Paper className="panel fade-in" elevation={0} sx={{ p: 2, mb: 2, bgcolor: 'var(--surface-soft)', borderColor: 'var(--accent-line)' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
               <LinearProgress variant="indeterminate" disabled={!busy}
                 sx={{ flex: 1, height: 5, borderRadius: 3,
                   '& .MuiLinearProgress-bar': {
-                    backgroundImage: 'linear-gradient(90deg,#93c5fd,#2563eb,#93c5fd)',
+                    backgroundImage: 'linear-gradient(90deg,var(--accent-light),var(--accent),var(--accent-light))',
                     backgroundSize: '200% 100%',
                     animation: 'shimmer 1.8s linear infinite',
                   } }} />
             </Box>
             {flowLog.map((l, i) => (
               <Typography key={i} className="log-line"
-                sx={{ fontSize: 12, color: l.text.startsWith('✓') ? '#059669' : l.text.startsWith('✗') ? '#dc2626' : '#475569', py: 0.15 }}>
+                sx={{ fontSize: 12, color: l.text.startsWith('✓') ? 'success.main' : l.text.startsWith('✗') ? 'error.main' : 'text.secondary', py: 0.15 }}>
                 {l.text}
               </Typography>
             ))}
@@ -1719,39 +1747,39 @@ export default function App() {
         {/* 当前步骤内容 */}
         {busy && busyKind !== 'all' && (
           <Box className="fade-in busy-strip" sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5,
-            px: 2, py: 1.25, bgcolor: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 2 }}>
+            px: 2, py: 1.25, bgcolor: 'var(--surface-soft)', border: '1px solid var(--accent-line)', borderRadius: 2 }}>
             <span className="form-spinner" />
-            <Typography sx={{ fontSize: 13, color: '#1e40af' }}>{busyNote || BUSY_LABEL[busyKind]}</Typography>
+            <Typography sx={{ fontSize: 13, color: 'var(--accent)' }}>{busyNote || BUSY_LABEL[busyKind]}</Typography>
           </Box>
         )}
         <Paper key={active} className="panel step-enter" elevation={0} sx={{ p: 2.5, minHeight: 360 }}>
           {renderStep()}
         </Paper>
 
-        {/* 给固定导航留出空间 */}
-        <Box sx={{ height: 84 }} />
+        {/* 给底部固定进度条留出空间 */}
+        <Box sx={{ height: 48 }} />
       </Container>
 
-      {/* 导航：固定在屏幕底部。mui-fixed 让弹框打开锁滚动时自动补滚动条宽度，
-          否则滚动条消失会让这条导航横向错一下 */}
+      {/* 底部只保留进度提示，步骤切换交给顶部标签 */}
       <Box className="mui-fixed" sx={{
         position: 'fixed', bottom: 0, left: 0, right: 0, width: '100%', zIndex: 20,
-        background: 'rgba(255,255,255,.96)',
+        background: 'var(--footer-bg)',
         backdropFilter: 'blur(10px)',
-        borderTop: '1px solid #e6ebf2',
+        borderTop: '1px solid var(--line)',
       }}>
-        <Container maxWidth="md" sx={{ py: 1.25 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>
+        <Container maxWidth="lg" sx={{ py: 0.85 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary', fontWeight: 600, whiteSpace: 'nowrap' }}>
               第 {active + 1} / {STEPS.length} 步 · {STEPS[active]}
             </Typography>
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button disabled={active === 0 || busy} startIcon={<ChevronLeftIcon />}
-                onClick={() => changeStep(active - 1)} variant="outlined"
-                sx={{ minWidth: 96 }}>上一步</Button>
-              <Button disabled={active === STEPS.length - 1 || busy} endIcon={<ChevronRightIcon />}
-                onClick={() => changeStep(active + 1)} variant="contained"
-                sx={{ minWidth: 96 }}>下一步</Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flex: 'none' }}>
+              {STEPS.map((_, i) => (
+                <Box key={i} sx={{
+                  width: 22, height: 3, borderRadius: 2,
+                  bgcolor: i === active || done[i] ? 'var(--accent)' : 'var(--line)',
+                  transition: 'background-color .2s ease',
+                }} />
+              ))}
             </Box>
           </Box>
         </Container>
@@ -1762,7 +1790,7 @@ export default function App() {
         PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.2, pb: 1 }}>
           <Box sx={{ width: 34, height: 34, borderRadius: 2, display: 'grid', placeItems: 'center',
-            bgcolor: '#eff6ff', color: '#2563eb' }}>
+            bgcolor: 'var(--accent-soft)', color: 'var(--accent)' }}>
             <SettingsIcon sx={{ fontSize: 19 }} />
           </Box>
           <Box>
@@ -1787,7 +1815,7 @@ export default function App() {
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
-          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>只影响写剧本</Typography>
+          <Typography sx={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>只影响写剧本</Typography>
           <Button onClick={closeConfig} color="inherit">取消</Button>
           <Button onClick={saveTextConfig} variant="contained" sx={{ minWidth: 88 }}>完成</Button>
         </DialogActions>
@@ -1798,7 +1826,7 @@ export default function App() {
         PaperProps={{ sx: { borderRadius: 3 } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.2, pb: 1 }}>
           <Box sx={{ width: 34, height: 34, borderRadius: 2, display: 'grid', placeItems: 'center',
-            bgcolor: '#fff7ed', color: '#d97706' }}>
+            bgcolor: 'var(--warning-soft)', color: 'var(--warning-text)' }}>
             <AutoAwesomeIcon sx={{ fontSize: 19 }} />
           </Box>
           <Box>
@@ -1814,14 +1842,14 @@ export default function App() {
             <TextField size="small" label="图片模型名" fullWidth value={cfg.imageModel}
               onChange={(e) => { setCfg((c) => ({ ...c, imageModel: e.target.value })); if (imgError) setImgError('') }}
               error={!!imgError} helperText={imgError || '默认已填豆包 Seedream'} />
-            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
+            <Box sx={{ borderTop: '1px dashed var(--line)' }} />
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography sx={{ fontSize: 12.5, color: 'text.secondary', flex: 'none' }}>
                   视频模型（第 5 步用）
                 </Typography>
                 <Tooltip title="都是方舟协议。切档位只改模型名，地址和 Key 不变。">
-                  <Typography sx={{ fontSize: 11, color: '#b6c2d1', cursor: 'help' }}>?</Typography>
+                  <Typography sx={{ fontSize: 11, color: 'var(--muted)', cursor: 'help' }}>?</Typography>
                 </Tooltip>
               </Box>
               <Select size="small" fullWidth value={vidCustom ? '__custom' : cfg.videoModel}
@@ -1831,18 +1859,18 @@ export default function App() {
                   setVidCustom(false)
                   setCfg((c) => ({ ...c, videoModel: v }))
                 }}
-                sx={{ fontSize: 13, bgcolor: '#fff' }}>
+                sx={{ fontSize: 13, bgcolor: 'var(--surface)' }}>
                 {VIDEO_MODELS.map((m) => (
                   <MenuItem key={m.key} value={m.key} sx={{ fontSize: 13, display: 'block', py: 0.75 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                       <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{m.label}</Typography>
                       {m.tag && (
                         <Box sx={{ fontSize: 10, px: 0.6, py: 0.1, borderRadius: 0.75,
-                          bgcolor: m.tag === '默认' ? '#eff6ff' : '#f1f5f9',
-                          color: m.tag === '默认' ? '#2563eb' : '#64748b' }}>{m.tag}</Box>
+                          bgcolor: m.tag === '默认' ? 'var(--accent-soft)' : 'var(--surface-alt)',
+                          color: m.tag === '默认' ? '#2563eb' : 'var(--muted)' }}>{m.tag}</Box>
                       )}
                     </Box>
-                    <Typography sx={{ fontSize: 11, color: '#94a3b8', mt: 0.25 }}>{m.note}</Typography>
+                    <Typography sx={{ fontSize: 11, color: 'var(--muted)', mt: 0.25 }}>{m.note}</Typography>
                   </MenuItem>
                 ))}
                 <MenuItem value="__custom" sx={{ fontSize: 13 }}>自定义模型名 / 接入点 ID</MenuItem>
@@ -1853,16 +1881,16 @@ export default function App() {
                   placeholder="例如 doubao-seedance-2-5-260628 或 ep-xxxx"
                   helperText="填方舟这边的模型 ID 或接入点 ID，协议不变" />
               ) : (
-                <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
+                <Typography sx={{ fontSize: 11.5, color: 'var(--muted)' }}>
                   {videoModelOf(cfg.videoModel)
                     ? `${videoModelOf(cfg.videoModel).note}；时长与清晰度会在第 5 步按这个模型收紧`
                     : '当前是自定义模型，能力未知，第 5 步不会自动收紧参数'}
                 </Typography>
               )}
             </Box>
-            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
-            <Box sx={{ border: '1px dashed', borderColor: vidSeparate ? '#a8c7f0' : '#e6ebf2',
-              bgcolor: vidSeparate ? '#f6faff' : 'transparent', borderRadius: 2, p: 1.5 }}>
+            <Box sx={{ borderTop: '1px dashed var(--line)' }} />
+            <Box sx={{ border: '1px dashed', borderColor: vidSeparate ? 'var(--accent-line)' : 'var(--line)',
+              bgcolor: vidSeparate ? 'var(--surface-soft)' : 'transparent', borderRadius: 2, p: 1.5 }}>
               <FormControlLabel
                 control={<Checkbox size="small" checked={vidSeparate}
                   onChange={(e) => {
@@ -1887,18 +1915,18 @@ export default function App() {
                     placeholder="留空则仍用出图那个 Key" />
                 </Box>
               ) : (
-                <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
+                <Typography sx={{ fontSize: 12, color: 'var(--muted)', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
                   现在用的是：{cfg.imageBaseUrl || cfg.baseUrl} 的账号
                 </Typography>
               )}
-              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mt: 1.25, lineHeight: 1.7 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--muted)', mt: 1.25, lineHeight: 1.7 }}>
                 Seedance 和 Seedream 在同一个方舟平台时不用勾，共用一个 Key 就行。
                 要换到别的视频平台（地址或账号不同）再勾上，填那边的地址和 Key。
               </Typography>
             </Box>
-            <Box sx={{ borderTop: '1px dashed #e6ebf2' }} />
-            <Box sx={{ border: '1px dashed', borderColor: imgSeparate ? '#fcd9a4' : '#e6ebf2',
-              bgcolor: imgSeparate ? '#fffdf8' : 'transparent', borderRadius: 2, p: 1.5 }}>
+            <Box sx={{ borderTop: '1px dashed var(--line)' }} />
+            <Box sx={{ border: '1px dashed', borderColor: imgSeparate ? 'var(--warning-line)' : 'var(--line)',
+              bgcolor: imgSeparate ? 'var(--surface-soft)' : 'transparent', borderRadius: 2, p: 1.5 }}>
               <FormControlLabel
                 control={<Checkbox size="small" checked={imgSeparate}
                   onChange={(e) => {
@@ -1923,11 +1951,11 @@ export default function App() {
                     placeholder="留空则仍用剧本那个 Key" />
                 </Box>
               ) : (
-                <Typography sx={{ fontSize: 12, color: '#94a3b8', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
+                <Typography sx={{ fontSize: 12, color: 'var(--muted)', mt: 0.75, ml: 0.2, wordBreak: 'break-all' }}>
                   现在用的是：{cfg.baseUrl} 的账号
                 </Typography>
               )}
-              <Typography sx={{ fontSize: 11.5, color: '#a16207', mt: 1.25, lineHeight: 1.7 }}>
+              <Typography sx={{ fontSize: 11.5, color: 'var(--warning-text)', mt: 1.25, lineHeight: 1.7 }}>
                 豆包的文字和画图是同一家平台，地址都是 https://ark.cn-beijing.volces.com/api/v3，Key 也通用。
                 所以只要还用豆包，这一项不用勾，直接取消勾选即可。
               </Typography>
@@ -1936,7 +1964,7 @@ export default function App() {
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5 }}>
-          <Typography sx={{ flex: 1, fontSize: 11, color: '#94a3b8' }}>影响出图与视频生成</Typography>
+          <Typography sx={{ flex: 1, fontSize: 11, color: 'var(--muted)' }}>影响出图与视频生成</Typography>
           <Button onClick={closeConfig} color="inherit">取消</Button>
           <Button onClick={saveImageConfig} variant="contained" sx={{ minWidth: 88,
             bgcolor: '#d97706', '&:hover': { bgcolor: '#b45309' } }}>完成</Button>
@@ -1950,17 +1978,17 @@ export default function App() {
           <Typography sx={{ fontSize: 15, fontWeight: 700 }}>确定一次跑完整个流程？</Typography>
         </DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.9 }}>
             会按顺序自动执行，中途不用你管：
           </Typography>
-          <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 2.4, fontSize: 12.5, color: '#334155', lineHeight: 1.95 }}>
+          <Box component="ol" sx={{ m: 0, mt: 0.5, pl: 2.4, fontSize: 12.5, color: 'var(--ink)', lineHeight: 1.95 }}>
             <li>拆解 <b>{selected || '已选的视频'}</b>，得到剧本与人物、场景、道具清单</li>
             <li>给每个角色各出一张 16:9 设定图</li>
             <li>生成全部场景参考图（{assetRatio.scenes}）</li>
             <li>生成全部道具参考图（{assetRatio.props}）</li>
             <li>逐镜生成分镜提示词（视频生成留给你手动决定，避免一次跑太多）</li>
           </Box>
-          <Box sx={{ mt: 1.5, p: 1.2, bgcolor: '#fffbeb', border: '1px solid #fde9b8', borderRadius: 1.5, fontSize: 11.5, color: '#92400e', lineHeight: 1.7 }}>
+          <Box sx={{ mt: 1.5, p: 1.2, bgcolor: 'var(--warning-soft)', border: '1px solid var(--warning-line)', borderRadius: 1.5, fontSize: 11.5, color: 'var(--warning-text)', lineHeight: 1.7 }}>
             会消耗生图额度，张数 = 角色数 + 场景数 + 道具数，另外加一次文本调用出分镜提示词。跑的过程中可以随时关掉页面，已出的结果会留在会话里。
           </Box>
         </DialogContent>
@@ -1979,7 +2007,7 @@ export default function App() {
           <Typography sx={{ fontSize: 15, fontWeight: 700 }}>开始一个全新项目？</Typography>
         </DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.9 }}>
             新建后回到空白工作台，当前项目的进度（上传的视频、拆解结果、生成的图与视频）会留在旧项目里，不再显示在这里。
           </Typography>
         </DialogContent>
@@ -2014,10 +2042,10 @@ export default function App() {
                     sx={{
                       display: 'flex', alignItems: 'center', gap: 1.25, px: 2, py: 1.25,
                       cursor: editing ? 'default' : 'pointer',
-                      borderBottom: '1px solid #f1f5f9', bgcolor: cur ? '#eff6ff' : 'transparent',
-                      '&:hover': { bgcolor: '#f8fafc' },
+                      borderBottom: '1px solid var(--line)', bgcolor: cur ? 'var(--accent-soft)' : 'transparent',
+                      '&:hover': { bgcolor: 'var(--surface-soft)' },
                     }}>
-                    <HistoryIcon sx={{ fontSize: 18, color: cur ? '#2563eb' : '#94a3b8' }} />
+                    <HistoryIcon sx={{ fontSize: 18, color: cur ? 'var(--accent)' : 'var(--muted)' }} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       {editing ? (
                         <TextField autoFocus size="small" fullWidth value={editName}
@@ -2027,24 +2055,24 @@ export default function App() {
                           onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') setEditingSid('') }}
                           inputProps={{ style: { fontSize: 13, padding: '4px 8px' } }} />
                       ) : (
-                        <Typography sx={{ fontSize: 13, fontWeight: cur ? 600 : 400, color: cur ? '#1d4ed8' : '#334155' }}>
+                        <Typography sx={{ fontSize: 13, fontWeight: cur ? 600 : 400, color: cur ? 'var(--accent)' : 'var(--ink)' }}>
                           {p.name || '未命名项目'}
                         </Typography>
                       )}
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
+                      <Typography sx={{ fontSize: 11, color: 'var(--muted)' }}>
                         {fmtTime(p.at)} · {String(p.sid || '').slice(0, 8)}
                       </Typography>
                     </Box>
                     {!editing && (
                       <>
                         <Tooltip title="重命名">
-                          <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#2563eb' } }}
+                          <IconButton size="small" sx={{ p: 0.25, color: 'var(--muted)', '&:hover': { color: 'var(--accent)' } }}
                             onClick={(e) => { e.stopPropagation(); setEditingSid(p.sid); setEditName(p.name || '') }}>
                             <EditIcon sx={{ fontSize: 15 }} />
                           </IconButton>
                         </Tooltip>
                         <Tooltip title="删除项目">
-                          <IconButton size="small" sx={{ p: 0.25, color: '#94a3b8', '&:hover': { color: '#b91c1c' } }}
+                          <IconButton size="small" sx={{ p: 0.25, color: 'var(--muted)', '&:hover': { color: 'error.main' } }}
                             onClick={(e) => { e.stopPropagation(); setDelProject({ sid: p.sid, name: p.name || '未命名项目' }) }}>
                             <DeleteOutlineIcon sx={{ fontSize: 15 }} />
                           </IconButton>
@@ -2070,7 +2098,7 @@ export default function App() {
           <Typography sx={{ fontSize: 15, fontWeight: 700 }}>删除这个项目？</Typography>
         </DialogTitle>
         <DialogContent>
-          <Typography sx={{ fontSize: 12.5, color: '#475569', lineHeight: 1.9 }}>
+          <Typography sx={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.9 }}>
             项目「<b>{delProject?.name}</b>」会从本机历史列表里移除。
             {delProject?.sid === localStorage.getItem('vd_sid')
               ? '这是当前项目，删除后会回到全新的空白工作台。'
