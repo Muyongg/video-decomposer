@@ -1758,7 +1758,11 @@ app.get('/api/ref_images', wrap((req, res) => {
   const scName = {}
   for (const s of (Array.isArray(result.scenes) ? result.scenes : [])) {
     const id = String(s.scene_id || s.name || '').trim()
-    if (id) scName[id] = String(s.name || s.location || s.description || id).trim().slice(0, 20)
+    if (!id) continue
+    // 与分镜提示词「场景设定」里的「」短名保持一致（逗号/句号前第一段），否则 @场景名 对不上参考图
+    const desc = String(s.description || '').trim()
+    const short = desc.split(/[，,。；;、]/)[0].trim()
+    scName[id] = String(short || s.name || s.location || desc || id).trim().slice(0, 20)
   }
   const charName = {}
   for (const c of (Array.isArray(result.characters) ? result.characters : [])) {

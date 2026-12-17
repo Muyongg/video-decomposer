@@ -745,6 +745,7 @@ export default function App() {
     const imgs = {}
     Object.entries(data.views || {}).forEach(([v, url]) => { imgs[v] = resolveImg(url) })
     setCharViews((m) => ({ ...m, [id]: { name: data.name, fixedDesc: data.fixed_desc, prompt: p.prompts?.sheet || data.prompt || '', extra, images: imgs } }))
+    await refreshRefImages()
     markDone(2)
     setCharBusyId('')
     return data
@@ -865,9 +866,11 @@ export default function App() {
     }
   }
 
-  const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1') => {
+  const doAsset = async (kind, ratio = kind === 'scenes' ? '16:9' : '1:1', srcResult = null) => {
     const label = kind === 'scenes' ? '场景' : '道具'
-    const list = kind === 'scenes' ? (Array.isArray(result?.scenes) ? result.scenes : []) : (Array.isArray(result?.props) ? result.props : [])
+    // 一键全流程里拆解刚返回时页面 state 还没刷新，直接用传进来的最新结果，避免误判「没有场景/道具」
+    const src = srcResult || result
+    const list = kind === 'scenes' ? (Array.isArray(src?.scenes) ? src.scenes : []) : (Array.isArray(src?.props) ? src.props : [])
     if (!list.length) {
       (kind === 'scenes' ? setSceneState : setPropState)({ msg: `拆解结果里没有${label}，无需生成`, kind: 'ok' })
       return 0
@@ -884,6 +887,7 @@ export default function App() {
     const imgs = {}
     Object.entries(data[kind] || {}).forEach(([id, p]) => { imgs[id] = resolveImg(p) })
     setState({ msg: `${label}参考图完成：${Object.keys(imgs).length} 张（${ratio}，提示词已自动生成）`, kind: 'ok', prompts: null, images: imgs, ratio })
+    await refreshRefImages()
     markDone(2)
     return Object.keys(imgs).length
   }
@@ -1483,7 +1487,7 @@ export default function App() {
       if (scenes.length) {
         pushLog('③ 生成场景参考图…')
         goSection('scene')
-        const sn = await doAsset('scenes', assetRatio.scenes)
+        const sn = await doAsset('scenes', assetRatio.scenes, data?.result)
         pushLog(`✓ 场景参考图完成（${sn} 张）`)
       } else {
         pushLog('③ 没有场景，跳过场景图')
@@ -1493,7 +1497,7 @@ export default function App() {
       if (props.length) {
         pushLog('④ 生成道具参考图…')
         goSection('prop')
-        const pn = await doAsset('props', assetRatio.props)
+        const pn = await doAsset('props', assetRatio.props, data?.result)
         pushLog(`✓ 道具参考图完成（${pn} 张）`)
       } else {
         pushLog('④ 没有道具，跳过道具图')
