@@ -1895,9 +1895,6 @@ export default function App() {
                 )
               })}
             </Box>
-            <Typography className="ws-nav-foot">
-              不用按顺序来：把左边当目录，点哪块就滚到哪块；每块底部也有「下一节」。
-            </Typography>
           </Box>
 
           {/* 中栏：一屏流水线 */}
